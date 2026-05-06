@@ -1,0 +1,233 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:crypto/crypto.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../core/config/app_config.dart';
+import '../../../core/services/session_service.dart';
+import '../../../data/models/user_model.dart';
+import '../../../data/providers/social_provider.dart';
+import '../../../data/repositories/user_repository.dart';
+import '../../../routes/app_routes.dart';
+
+class AuthController extends GetxController {
+  final session = Get.find<SessionService>();
+  final _userRepository = Get.find<UserRepository>();
+  final _socialProvider = Get.find<SocialProvider>();
+  final _supabase = Supabase.instance.client;
+
+  final emailController = TextEditingController(text: 'wakas@example.com');
+  final passwordController = TextEditingController(text: 'password');
+  final nameController = TextEditingController(text: 'Wakas Sharif');
+  final isSignup = false.obs;
+  final isLoading = false.obs;
+  final appleSignInAvailable = false.obs;
+  final _isCompletingOAuth = false.obs;
+
+  StreamSubscription<AuthState>? _authSubscription;
+
+  @override
+  void onInit() {
+    super.onInit();
+    _authSubscription = _supabase.auth.onAuthStateChange.listen((
+      AuthState data,
+    ) async {
+      if (data.event != AuthChangeEvent.signedIn ||
+          _isCompletingOAuth.value ||
+          session.isLoggedIn.value) {
+        return;
+      }
+
+      final authUser = data.session?.user ?? _supabase.auth.currentUser;
+      if (authUser == null) {
+        return;
+      }
+
+      _isCompletingOAuth.value = true;
+      try {
+        final localUser = await _syncSupabaseUser(authUser);
+        await _finishSignIn(localUser);
+      } catch (error) {
+        Get.snackbar('Sign in', '$error');
+      } finally {
+        _isCompletingOAuth.value = false;
+        isLoading.value = false;
+      }
+    });
+    _primeSocialProviders();
+  }
+
+  Future<void> submit() async {
+    isLoading.value = true;
+
+    if (isSignup.value) {
+      final accountName = nameController.text.trim();
+      if (accountName.isEmpty) {
+        Get.snackbar('Sign up', 'Enter your name to create the account.');
+        isLoading.value = false;
+        return;
+      }
+      final user = await _userRepository.createUser(
+        accountName: accountName,
+        email: emailController.text,
+        hasCompletedOnboarding: false,
+      );
+      await session.startSession(userId: user.id, accountName: user.name);
+      await _upsertSocialUser(user);
+    } else {
+      final user = await _userRepository.findUserByEmail(emailController.text);
+      if (user == null) {
+        Get.snackbar('Log in', 'No account found for this email.');
+        isLoading.value = false;
+        return;
+      }
+      await session.startSession(userId: user.id, accountName: user.name);
+      await _upsertSocialUser(user);
+    }
+
+    isLoading.value = false;
+    Get.offAllNamed(AppRoutes.selectProfile);
+  }
+
+  Future<void> signInWithGoogle() async {
+    isLoading.value = true;
+    try {
+      final launched = await _supabase.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: AppConfig.authCallbackUrl,
+        authScreenLaunchMode: LaunchMode.externalApplication,
+      );
+      if (!launched) {
+        throw const AuthException('Could not open Google sign in.');
+      }
+    } catch (error) {
+      Get.snackbar('Google sign in', '$error');
+      isLoading.value = false;
+      return;
+    }
+  }
+
+  Future<void> signInWithApple() async {
+    isLoading.value = true;
+    try {
+      final rawNonce = _supabase.auth.generateRawNonce();
+      final hashedNonce = sha256.convert(utf8.encode(rawNonce)).toString();
+
+      final credential = await SignInWithApple.getAppleIDCredential(
+        scopes: [
+          AppleIDAuthorizationScopes.email,
+          AppleIDAuthorizationScopes.fullName,
+        ],
+        nonce: hashedNonce,
+      );
+
+      final idToken = credential.identityToken;
+      if (idToken == null) {
+        throw const AuthException('No Apple ID token was returned.');
+      }
+
+      final response = await _supabase.auth.signInWithIdToken(
+        provider: OAuthProvider.apple,
+        idToken: idToken,
+        nonce: rawNonce,
+      );
+
+      final appleName = [
+        credential.givenName,
+        credential.familyName,
+      ].whereType<String>().where((part) => part.trim().isNotEmpty).join(' ');
+
+      if (appleName.isNotEmpty) {
+        await _supabase.auth.updateUser(
+          UserAttributes(
+            data: {
+              'full_name': appleName,
+              'given_name': credential.givenName,
+              'family_name': credential.familyName,
+            },
+          ),
+        );
+      }
+
+      final localUser = await _syncSupabaseUser(
+        response.user ?? _supabase.auth.currentUser,
+        fallbackName: appleName.isEmpty ? null : appleName,
+      );
+      await _finishSignIn(localUser);
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  Future<void> _primeSocialProviders() async {
+    try {
+      appleSignInAvailable.value = await SignInWithApple.isAvailable();
+    } catch (_) {
+      appleSignInAvailable.value = false;
+    }
+  }
+
+  Future<UserModel> _syncSupabaseUser(
+    User? authUser, {
+    String? fallbackName,
+  }) async {
+    if (authUser == null) {
+      throw const AuthException('Supabase did not return a signed-in user.');
+    }
+
+    final email = authUser.email?.trim() ?? '';
+    if (email.isEmpty) {
+      throw const AuthException(
+          'Signed-in account is missing an email address.');
+    }
+
+    final existingUser = await _userRepository.findUserByEmail(email);
+    if (existingUser != null) {
+      return existingUser;
+    }
+
+    final metadata = authUser.userMetadata ?? const <String, dynamic>{};
+    final accountName =
+        (metadata['full_name'] as String?)?.trim().isNotEmpty == true
+            ? (metadata['full_name'] as String).trim()
+            : (metadata['name'] as String?)?.trim().isNotEmpty == true
+                ? (metadata['name'] as String).trim()
+                : fallbackName?.trim().isNotEmpty == true
+                    ? fallbackName!.trim()
+                    : email.split('@').first;
+
+    return _userRepository.createUser(
+      accountName: accountName,
+      email: email,
+      hasChosenName: false,
+      hasCompletedOnboarding: false,
+    );
+  }
+
+  Future<void> _finishSignIn(UserModel user) async {
+    await session.startSession(userId: user.id, accountName: user.name);
+    await _upsertSocialUser(user);
+    Get.offAllNamed(AppRoutes.selectProfile);
+  }
+
+  Future<void> _upsertSocialUser(UserModel user) async {
+    try {
+      await _socialProvider.upsertAppUser(user);
+    } catch (_) {
+      // Social directory sync should not block login.
+    }
+  }
+
+  @override
+  void onClose() {
+    _authSubscription?.cancel();
+    emailController.dispose();
+    passwordController.dispose();
+    nameController.dispose();
+    super.onClose();
+  }
+}
