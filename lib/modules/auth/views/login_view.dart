@@ -1,11 +1,24 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/widgets/app_gradient_background.dart';
 import '../controllers/auth_controller.dart';
 
 class LoginView extends GetView<AuthController> {
   const LoginView({Key? key}) : super(key: key);
+
+  Future<void> _openExternalLink(String url) async {
+    final opened = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened) {
+      Get.snackbar('Links', 'Could not open the link right now.');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -92,12 +105,46 @@ class LoginView extends GetView<AuthController> {
                                       colors.onSurface.withValues(alpha: 0.82),
                                   fontWeight: FontWeight.w600),
                             ),
-                            Text(
-                              'By continuing, you agree to our Terms & Privacy Policy.',
-                              textAlign: TextAlign.center,
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: colors.onSurface.withValues(alpha: 0.82),
+                            Text.rich(
+                              TextSpan(
+                                style: textTheme.bodyMedium?.copyWith(
+                                  color:
+                                      colors.onSurface.withValues(alpha: 0.82),
+                                  height: 1.45,
+                                ),
+                                children: [
+                                  const TextSpan(
+                                    text: 'By continuing, you agree to our ',
+                                  ),
+                                  TextSpan(
+                                    text: 'Terms',
+                                    recognizer: TapGestureRecognizer()
+                                      ..onTap = () => _openExternalLink(
+                                            AppConfig.termsOfUseUrl,
+                                          ),
+                                    style: TextStyle(
+                                      decoration: TextDecoration.underline,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.onSurface,
+                                    ),
+                                  ),
+                                  const TextSpan(text: ' & '),
+                                  TextSpan(
+                                    text: 'Privacy Policy',
+                                    recognizer: TapGestureRecognizer()
+                                      ..onTap = () => _openExternalLink(
+                                            AppConfig.privacyPolicyUrl,
+                                          ),
+                                    style: TextStyle(
+                                      decoration: TextDecoration.underline,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.onSurface,
+                                    ),
+                                  ),
+                                  const TextSpan(text: '.'),
+                                ],
                               ),
+                              textAlign: TextAlign.center,
                             ),
                           ],
                         ),

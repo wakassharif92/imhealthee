@@ -38,4 +38,20 @@ class FoodRepository {
   Future<List<FoodEntryModel>> getSharedFeed(String userId) {
     return _provider.fetchSharedFeed(userId);
   }
+
+  Future<String> uploadFoodImage({
+    required String userId,
+    required String profileId,
+    required String localPath,
+  }) {
+    return _provider.uploadFoodImage(
+      userId: userId,
+      profileId: profileId,
+      localPath: localPath,
+    );
+  }
+
+  Future<void> deleteFoodImage(String imageUrl) {
+    return _provider.deleteFoodImage(imageUrl);
+  }
 }

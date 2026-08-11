@@ -135,6 +135,24 @@ class UserProvider {
     return user;
   }
 
+  Future<UserModel> upsertUser(UserModel user) async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final existingIndex = _users.indexWhere(
+      (existing) =>
+          existing.id == user.id ||
+          existing.email.toLowerCase() == user.email.toLowerCase(),
+    );
+    if (existingIndex == -1) {
+      await _persistUsers([..._users, user]);
+      return user;
+    }
+
+    final updatedUsers = [..._users];
+    updatedUsers[existingIndex] = user;
+    await _persistUsers(updatedUsers);
+    return user;
+  }
+
   Future<UserModel> addProfile({
     required String userId,
     required String name,
@@ -166,6 +184,23 @@ class UserProvider {
     final updatedUsers = _users.map((user) {
       if (user.id != userId) return user;
       return user.copyWith(isPublic: isPublic);
+    }).toList();
+    await _persistUsers(updatedUsers);
+    return updatedUsers.firstWhere((user) => user.id == userId);
+  }
+
+  Future<UserModel> updateAiConsent({
+    required String userId,
+    required bool hasAiConsent,
+    DateTime? grantedAt,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final updatedUsers = _users.map((user) {
+      if (user.id != userId) return user;
+      return user.copyWith(
+        hasAiConsent: hasAiConsent,
+        aiConsentGrantedAt: hasAiConsent ? (grantedAt ?? DateTime.now()) : null,
+      );
     }).toList();
     await _persistUsers(updatedUsers);
     return updatedUsers.firstWhere((user) => user.id == userId);
@@ -205,6 +240,7 @@ class UserProvider {
     required String profileId,
     required String name,
     required double heightCm,
+    required double weightKg,
     required String heightDisplayUnit,
     required DateTime dateOfBirth,
     required String country,
@@ -222,7 +258,20 @@ class UserProvider {
         if (profile.id != profileId) {
           return profile;
         }
-        return profile.copyWith(name: trimmedName);
+        return profile.copyWith(
+          name: trimmedName,
+          heightCm: heightCm,
+          weightKg: weightKg,
+          heightDisplayUnit: heightDisplayUnit,
+          dateOfBirth: DateTime(
+            dateOfBirth.year,
+            dateOfBirth.month,
+            dateOfBirth.day,
+          ),
+          country: country.trim(),
+          gender: gender.trim(),
+          hasCompletedDetails: true,
+        );
       }).toList();
 
       return user.copyWith(
@@ -241,6 +290,7 @@ class UserProvider {
     required String profileId,
     required String name,
     required double heightCm,
+    required double weightKg,
     required String heightDisplayUnit,
     required DateTime dateOfBirth,
     required String country,
@@ -263,6 +313,7 @@ class UserProvider {
         return profile.copyWith(
           name: trimmedName,
           heightCm: heightCm,
+          weightKg: weightKg,
           heightDisplayUnit: heightDisplayUnit,
           dateOfBirth: DateTime(
             dateOfBirth.year,
@@ -286,4 +337,9 @@ class UserProvider {
     return updatedUsers.firstWhere((user) => user.id == userId);
   }
 
+  Future<void> deleteAccount(String userId) async {
+    await Future<void>.delayed(const Duration(milliseconds: 160));
+    final updatedUsers = _users.where((user) => user.id != userId).toList();
+    await _persistUsers(updatedUsers);
+  }
 }

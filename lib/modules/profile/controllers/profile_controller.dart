@@ -6,7 +6,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../core/services/session_service.dart';
 import '../../../data/providers/social_provider.dart';
@@ -29,6 +31,7 @@ class ProfileController extends GetxController {
   final _socialProvider = Get.find<SocialProvider>();
   final _session = Get.find<SessionService>();
   final themeService = Get.find<ThemeService>();
+  final _supabase = Supabase.instance.client;
 
   final Rxn<UserModel> user = Rxn<UserModel>();
   final isPublic = false.obs;
@@ -36,12 +39,14 @@ class ProfileController extends GetxController {
   final isExporting = false.obs;
   final isUpdatingName = false.obs;
   final isUpdatingDetails = false.obs;
+  final isDeletingAccount = false.obs;
   final editNameController = TextEditingController();
   final detailsNameController = TextEditingController();
   final detailsCountryController = TextEditingController();
   final selectedGender = ''.obs;
   final selectedHeightUnit = 'cm'.obs;
   final selectedHeightValue = 170.0.obs;
+  final selectedWeightValue = 65.0.obs;
   final selectedDateOfBirth = Rxn<DateTime>();
 
   String get activeProfileName =>
@@ -110,6 +115,7 @@ class ProfileController extends GetxController {
     detailsCountryController.text = currentProfile.country ?? '';
     selectedGender.value = currentProfile.gender ?? '';
     selectedDateOfBirth.value = currentProfile.dateOfBirth;
+    selectedWeightValue.value = currentProfile.weightKg?.clamp(20, 200) ?? 65;
     selectedHeightUnit.value =
         currentProfile.heightDisplayUnit == 'ft' ? 'ft' : 'cm';
 
@@ -118,8 +124,7 @@ class ProfileController extends GetxController {
           ? _cmToFeet(currentProfile.heightCm!)
           : currentProfile.heightCm!.clamp(120, 220);
     } else {
-      selectedHeightValue.value =
-          selectedHeightUnit.value == 'ft' ? 5.6 : 170;
+      selectedHeightValue.value = selectedHeightUnit.value == 'ft' ? 5.6 : 170;
     }
 
     Get.to(() => const _ProfilePersonalDetailsView());
@@ -207,10 +212,11 @@ class ProfileController extends GetxController {
       user.value = updatedUser;
       await _session.updateAccountName(updatedUser.name);
 
-      final selfProfile = updatedUser.profiles.cast<AccountProfileModel?>().firstWhere(
-            (profile) => profile?.relationship.toLowerCase() == 'self',
-            orElse: () => null,
-          );
+      final selfProfile =
+          updatedUser.profiles.cast<AccountProfileModel?>().firstWhere(
+                (profile) => profile?.relationship.toLowerCase() == 'self',
+                orElse: () => null,
+              );
       if (selfProfile != null &&
           _session.activeProfileId.value == selfProfile.id) {
         await _session.selectProfile(
@@ -233,8 +239,8 @@ class ProfileController extends GetxController {
 
   Future<void> pickDateOfBirth() async {
     final now = DateTime.now();
-    final initialDate =
-        selectedDateOfBirth.value ?? DateTime(now.year - 20, now.month, now.day);
+    final initialDate = selectedDateOfBirth.value ??
+        DateTime(now.year - 20, now.month, now.day);
     final picked = await showDatePicker(
       context: Get.context!,
       initialDate: initialDate,
@@ -267,6 +273,8 @@ class ProfileController extends GetxController {
     final inches = totalInches % 12;
     return '$feet\'$inches"';
   }
+
+  String personalWeightLabel() => '${selectedWeightValue.value.round()} kg';
 
   String dateOfBirthLabel(DateTime value) {
     return '${value.day}/${value.month}/${value.year}';
@@ -307,6 +315,7 @@ class ProfileController extends GetxController {
     final heightCm = selectedHeightUnit.value == 'ft'
         ? _feetToCm(selectedHeightValue.value)
         : selectedHeightValue.value;
+    final weightKg = selectedWeightValue.value;
 
     isUpdatingDetails.value = true;
     try {
@@ -315,6 +324,7 @@ class ProfileController extends GetxController {
         profileId: currentProfile.id,
         name: trimmedName,
         heightCm: double.parse(heightCm.toStringAsFixed(1)),
+        weightKg: double.parse(weightKg.toStringAsFixed(1)),
         heightDisplayUnit: selectedHeightUnit.value,
         dateOfBirth: dob,
         country: trimmedCountry,
@@ -323,10 +333,11 @@ class ProfileController extends GetxController {
       user.value = updatedUser;
       await _session.updateAccountName(updatedUser.name);
 
-      final updatedProfile = updatedUser.profiles.cast<AccountProfileModel?>().firstWhere(
-            (profile) => profile?.id == currentProfile.id,
-            orElse: () => null,
-          );
+      final updatedProfile =
+          updatedUser.profiles.cast<AccountProfileModel?>().firstWhere(
+                (profile) => profile?.id == currentProfile.id,
+                orElse: () => null,
+              );
       if (updatedProfile != null &&
           _session.activeProfileId.value == updatedProfile.id) {
         await _session.selectProfile(
@@ -371,6 +382,130 @@ class ProfileController extends GetxController {
 
     await _session.logout();
     Get.offAllNamed(AppRoutes.login);
+  }
+
+  Future<void> confirmDeleteAccount() async {
+    if (isDeletingAccount.value) {
+      return;
+    }
+
+    final shouldDelete = await Get.dialog<bool>(
+      AlertDialog(
+        title: const Text('Delete account?'),
+        content: const Text(
+          'This will remove your account data from IMHealthee on this device and sign you out. This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back<bool>(result: false),
+            child: const Text('Cancel'),
+          ),
+          Obx(
+            () => FilledButton(
+              onPressed: isDeletingAccount.value
+                  ? null
+                  : () => Get.back<bool>(result: true),
+              style: FilledButton.styleFrom(
+                backgroundColor: Get.theme.colorScheme.error,
+                foregroundColor: Get.theme.colorScheme.onError,
+              ),
+              child: const Text('Delete account'),
+            ),
+          ),
+        ],
+      ),
+      barrierDismissible: !isDeletingAccount.value,
+    );
+
+    if (shouldDelete != true) {
+      return;
+    }
+
+    isDeletingAccount.value = true;
+    final currentUser = user.value;
+    final currentUserId = _session.userId.value;
+
+    try {
+      if (currentUser != null && currentUserId.isNotEmpty) {
+        await _deleteRemoteAccountData(
+          userId: currentUserId,
+          email: currentUser.email,
+        );
+        await _repository.deleteAccount(currentUserId);
+      }
+
+      await _session.logout();
+      Get.offAllNamed(AppRoutes.login);
+      Get.snackbar(
+        'Account deleted',
+        'Your IMHealthee account was deleted and you have been signed out.',
+      );
+    } catch (error) {
+      Get.snackbar('Delete account', '$error');
+    } finally {
+      isDeletingAccount.value = false;
+    }
+  }
+
+  Future<void> _deleteRemoteAccountData({
+    required String userId,
+    required String email,
+  }) async {
+    final normalizedEmail = email.trim().toLowerCase();
+
+    await _safeDelete(
+      action: () => _supabase.from(AppConfig.foodLogsTable).delete().eq(
+            'user_id',
+            userId,
+          ),
+    );
+    await _safeDelete(
+      action: () => _supabase.from(AppConfig.stepLogsTable).delete().eq(
+            'user_id',
+            userId,
+          ),
+    );
+    await _safeDelete(
+      action: () => _supabase.from(AppConfig.aiInsightsTable).delete().eq(
+            'user_id',
+            userId,
+          ),
+    );
+    await _safeDelete(
+      action: () =>
+          _supabase.from(AppConfig.subscriptionUsageTable).delete().eq(
+                'user_id',
+                userId,
+              ),
+    );
+    await _safeDelete(
+      action: () => _supabase.from(AppConfig.subscriptionTable).delete().eq(
+            'user_id',
+            userId,
+          ),
+    );
+    await _safeDelete(
+      action: () => _supabase.from(AppConfig.appUsersTable).delete().eq(
+            'app_user_id',
+            userId,
+          ),
+    );
+    await _safeDelete(
+      action: () =>
+          _supabase.from(AppConfig.socialConnectionsTable).delete().or(
+                'sender_email.eq.$normalizedEmail,recipient_email.eq.$normalizedEmail',
+              ),
+    );
+  }
+
+  Future<void> _safeDelete({
+    required Future<dynamic> Function() action,
+  }) async {
+    try {
+      await action();
+    } catch (_) {
+      // Best-effort cleanup: local deletion and sign-out should still complete.
+    }
   }
 
   Future<void> shareProfilesAsPdf(BuildContext context) async {
@@ -925,11 +1060,7 @@ class ProfileController extends GetxController {
                   headerDecoration: const pw.BoxDecoration(
                     color: PdfColors.grey200,
                   ),
-                  headers: const [
-                    'Date',
-                    'Steps',
-                    'Calories'
-                  ],
+                  headers: const ['Date', 'Steps', 'Calories'],
                   data: bundle.stepEntries
                       .map(
                         (entry) => [
@@ -987,7 +1118,8 @@ class ProfileController extends GetxController {
                             children: [
                               pw.Expanded(
                                 child: pw.Column(
-                                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                                  crossAxisAlignment:
+                                      pw.CrossAxisAlignment.start,
                                   children: [
                                     pw.Text(
                                       description,
@@ -1003,10 +1135,12 @@ class ProfileController extends GetxController {
                                     ),
                                     if (hasImage)
                                       pw.Padding(
-                                        padding: const pw.EdgeInsets.only(top: 4),
+                                        padding:
+                                            const pw.EdgeInsets.only(top: 4),
                                         child: pw.Text(
                                           'Photo attached in app log',
-                                          style: const pw.TextStyle(fontSize: 9),
+                                          style:
+                                              const pw.TextStyle(fontSize: 9),
                                         ),
                                       ),
                                   ],
@@ -1203,7 +1337,7 @@ class _ProfilePersonalDetailsView extends GetView<ProfileController> {
             ),
             const SizedBox(height: 10),
             Text(
-              'Update your name, height, date of birth, country, and gender.',
+              'Update your name, height, weight, date of birth, country, and gender.',
               style: Get.textTheme.bodyLarge?.copyWith(height: 1.4),
             ),
             const SizedBox(height: 22),
@@ -1249,8 +1383,27 @@ class _ProfilePersonalDetailsView extends GetView<ProfileController> {
                 value: controller.selectedHeightValue.value,
                 min: controller.selectedHeightUnit.value == 'cm' ? 120 : 4.0,
                 max: controller.selectedHeightUnit.value == 'cm' ? 220 : 7.2,
-                divisions: controller.selectedHeightUnit.value == 'cm' ? 100 : 38,
-                onChanged: (value) => controller.selectedHeightValue.value = value,
+                divisions:
+                    controller.selectedHeightUnit.value == 'cm' ? 100 : 38,
+                onChanged: (value) =>
+                    controller.selectedHeightValue.value = value,
+                ),
+              ),
+            const SizedBox(height: 14),
+            Obx(
+              () => Text(
+                'Weight: ${controller.personalWeightLabel()}',
+                style: Get.textTheme.titleMedium,
+              ),
+            ),
+            Obx(
+              () => Slider(
+                value: controller.selectedWeightValue.value,
+                min: 20,
+                max: 200,
+                divisions: 180,
+                onChanged: (value) =>
+                    controller.selectedWeightValue.value = value,
               ),
             ),
             const SizedBox(height: 8),
@@ -1394,9 +1547,8 @@ class _DetailsSelectionPill extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
-              color: isSelected
-                  ? const Color(0xFF3D5308)
-                  : colors.outlineVariant,
+              color:
+                  isSelected ? const Color(0xFF3D5308) : colors.outlineVariant,
             ),
           ),
           alignment: Alignment.center,

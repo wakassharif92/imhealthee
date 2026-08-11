@@ -1,0 +1,2 @@
+[functions.apple-iap-webhook]
+verify_jwt = false

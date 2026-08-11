@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config/app_config.dart';
@@ -40,6 +42,60 @@ class FoodProvider {
       return FoodEntryModel.fromJson(response);
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
+    }
+  }
+
+  Future<String> uploadFoodImage({
+    required String userId,
+    required String profileId,
+    required String localPath,
+  }) async {
+    final extension = localPath.contains('.')
+        ? localPath.split('.').last.toLowerCase()
+        : 'jpg';
+    final fileName =
+        '$userId/$profileId/${DateTime.now().millisecondsSinceEpoch}.$extension';
+
+    try {
+      final bytes = await File(localPath).readAsBytes();
+      await _client.storage.from(AppConfig.foodImagesBucket).uploadBinary(
+            fileName,
+            bytes,
+            fileOptions: FileOptions(
+              upsert: true,
+              contentType: _contentTypeFor(extension),
+            ),
+          );
+      return _client.storage
+          .from(AppConfig.foodImagesBucket)
+          .getPublicUrl(fileName);
+    } on StorageException catch (error) {
+      throw Exception(_formatStorageError(error));
+    }
+  }
+
+  Future<void> deleteFoodImage(String imageUrl) async {
+    const bucketPrefix =
+        '/storage/v1/object/public/${AppConfig.foodImagesBucket}/';
+    final uri = Uri.tryParse(imageUrl);
+    if (uri == null) {
+      return;
+    }
+
+    final rawPath = uri.path;
+    final index = rawPath.indexOf(bucketPrefix);
+    final storagePath = index >= 0
+        ? rawPath.substring(index + bucketPrefix.length)
+        : rawPath.replaceFirst('/${AppConfig.foodImagesBucket}/', '');
+
+    if (storagePath.isEmpty) {
+      return;
+    }
+
+    try {
+      await _client.storage.from(AppConfig.foodImagesBucket).remove([storagePath]);
+    } catch (_) {
+      // Cleanup failures should not block the main user flow.
     }
   }
 
@@ -106,5 +162,32 @@ class FoodProvider {
       return 'Supabase blocked this request. Check the food_logs RLS policies.';
     }
     return error.message;
+  }
+
+  String _formatStorageError(StorageException error) {
+    final message = error.message.toLowerCase();
+    if (message.contains('bucket') && message.contains('not found')) {
+      return 'Supabase storage bucket "${AppConfig.foodImagesBucket}" was not found. Create it before using camera food logs.';
+    }
+    if (message.contains('permission') || message.contains('policy')) {
+      return 'Supabase storage blocked image upload. Check the bucket policies for food images.';
+    }
+    return error.message;
+  }
+
+  String _contentTypeFor(String extension) {
+    switch (extension) {
+      case 'png':
+        return 'image/png';
+      case 'heic':
+      case 'heif':
+        return 'image/heic';
+      case 'webp':
+        return 'image/webp';
+      case 'jpg':
+      case 'jpeg':
+      default:
+        return 'image/jpeg';
+    }
   }
 }

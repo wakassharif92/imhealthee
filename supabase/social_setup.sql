@@ -4,7 +4,10 @@ create table if not exists public.app_users (
   app_user_id text primary key,
   email text not null unique,
   name text not null,
+  has_ai_consent boolean not null default false,
+  ai_consent_granted_at timestamptz,
   height_cm double precision,
+  weight_kg double precision,
   height_display_unit text,
   date_of_birth timestamptz,
   country text,
@@ -14,7 +17,10 @@ create table if not exists public.app_users (
 );
 
 alter table public.app_users
+  add column if not exists has_ai_consent boolean not null default false,
+  add column if not exists ai_consent_granted_at timestamptz,
   add column if not exists height_cm double precision,
+  add column if not exists weight_kg double precision,
   add column if not exists height_display_unit text,
   add column if not exists date_of_birth timestamptz,
   add column if not exists country text,

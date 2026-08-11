@@ -32,22 +32,17 @@ class ProfileView extends GetView<ProfileController> {
                 //   icon: Icons.person_outline_rounded,
                 // ),
               ),
-              CircleAvatar(
-                radius: 36,
-                child: Text(
-                  controller.activeProfileName.substring(0, 1).toUpperCase(),
-                ),
-              ),
+              // CircleAvatar(
+              //   radius: 36,
+              //   child: Text(
+              //     controller.activeProfileName.substring(0, 1).toUpperCase(),
+              //   ),
+              // ),
               const SizedBox(height: 12),
               Text(
                 controller.activeProfileName,
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              Text(
-                '${user.name} account',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium,
               ),
               Text(
                 user.email,
@@ -232,6 +227,38 @@ class ProfileView extends GetView<ProfileController> {
                           ? Icons.dark_mode_outlined
                           : Icons.light_mode_outlined,
                     ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Obx(
+                  () => ListTile(
+                    leading: Icon(
+                      Icons.delete_outline_rounded,
+                      color: colors.error,
+                    ),
+                    title: Text(
+                      'Delete account',
+                      style: TextStyle(color: colors.error),
+                    ),
+                    trailing: controller.isDeletingAccount.value
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.error,
+                            ),
+                          )
+                        : Icon(
+                            Icons.arrow_forward_ios_rounded,
+                            size: 16,
+                            color: colors.error,
+                          ),
+                    onTap: controller.isDeletingAccount.value
+                        ? null
+                        : controller.confirmDeleteAccount,
                   ),
                 ),
               ),

@@ -1,9 +1,12 @@
+import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
+import 'package:flutter/services.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -76,7 +79,11 @@ class AuthController extends GetxController {
         email: emailController.text,
         hasCompletedOnboarding: false,
       );
-      await session.startSession(userId: user.id, accountName: user.name);
+      await session.startSession(
+        userId: user.id,
+        accountName: user.name,
+        hasAiConsent: user.hasAiConsent,
+      );
       await _upsertSocialUser(user);
     } else {
       final user = await _userRepository.findUserByEmail(emailController.text);
@@ -85,7 +92,11 @@ class AuthController extends GetxController {
         isLoading.value = false;
         return;
       }
-      await session.startSession(userId: user.id, accountName: user.name);
+      await session.startSession(
+        userId: user.id,
+        accountName: user.name,
+        hasAiConsent: user.hasAiConsent,
+      );
       await _upsertSocialUser(user);
     }
 
@@ -96,14 +107,10 @@ class AuthController extends GetxController {
   Future<void> signInWithGoogle() async {
     isLoading.value = true;
     try {
-      final launched = await _supabase.auth.signInWithOAuth(
-        OAuthProvider.google,
-        redirectTo: AppConfig.authCallbackUrl,
-        authScreenLaunchMode: LaunchMode.externalApplication,
+      await _signInWithOAuthUsingWebAuthSession(
+        provider: OAuthProvider.google,
+        label: 'Google sign in',
       );
-      if (!launched) {
-        throw const AuthException('Could not open Google sign in.');
-      }
     } catch (error) {
       Get.snackbar('Google sign in', '$error');
       isLoading.value = false;
@@ -111,9 +118,49 @@ class AuthController extends GetxController {
     }
   }
 
+  Future<void> _signInWithOAuthUsingWebAuthSession({
+    required OAuthProvider provider,
+    required String label,
+  }) async {
+    _isCompletingOAuth.value = true;
+    try {
+      final authUrl = await _supabase.auth.getOAuthSignInUrl(
+        provider: provider,
+        redirectTo: AppConfig.authCallbackUrl,
+      );
+
+      final callbackUrl = await FlutterWebAuth2.authenticate(
+        url: authUrl.url,
+        callbackUrlScheme: AppConfig.authCallbackScheme,
+      );
+
+      await _supabase.auth.getSessionFromUrl(Uri.parse(callbackUrl));
+      final localUser = await _syncSupabaseUser(_supabase.auth.currentUser);
+      await _finishSignIn(localUser);
+    } on PlatformException catch (error) {
+      if (error.code == 'CANCELED' ||
+          error.code == 'cancelled' ||
+          error.code == 'CANCELLED') {
+        Get.snackbar(label, '$label was cancelled.');
+        return;
+      }
+      rethrow;
+    } finally {
+      _isCompletingOAuth.value = false;
+      isLoading.value = false;
+    }
+  }
+
   Future<void> signInWithApple() async {
     isLoading.value = true;
+    _isCompletingOAuth.value = true;
     try {
+      if (Platform.isAndroid) {
+        _isCompletingOAuth.value = false;
+        await _fallbackToAppleOAuth();
+        return;
+      }
+
       final rawNonce = _supabase.auth.generateRawNonce();
       final hashedNonce = sha256.convert(utf8.encode(rawNonce)).toString();
 
@@ -158,17 +205,42 @@ class AuthController extends GetxController {
         fallbackName: appleName.isEmpty ? null : appleName,
       );
       await _finishSignIn(localUser);
+    } on SignInWithAppleAuthorizationException catch (error) {
+      _isCompletingOAuth.value = false;
+      if (error.code == AuthorizationErrorCode.canceled) {
+        Get.snackbar('Apple sign in', 'Apple sign in was cancelled.');
+        return;
+      }
+      await _fallbackToAppleOAuth();
+    } on PlatformException {
+      _isCompletingOAuth.value = false;
+      await _fallbackToAppleOAuth();
+    } catch (error) {
+      _isCompletingOAuth.value = false;
+      Get.snackbar('Apple sign in', '$error');
     } finally {
+      _isCompletingOAuth.value = false;
       isLoading.value = false;
     }
   }
 
   Future<void> _primeSocialProviders() async {
+    if (Platform.isIOS || Platform.isMacOS || Platform.isAndroid) {
+      appleSignInAvailable.value = true;
+      return;
+    }
     try {
       appleSignInAvailable.value = await SignInWithApple.isAvailable();
     } catch (_) {
       appleSignInAvailable.value = false;
     }
+  }
+
+  Future<void> _fallbackToAppleOAuth() async {
+    await _signInWithOAuthUsingWebAuthSession(
+      provider: OAuthProvider.apple,
+      label: 'Apple sign in',
+    );
   }
 
   Future<UserModel> _syncSupabaseUser(
@@ -190,6 +262,19 @@ class AuthController extends GetxController {
       return existingUser;
     }
 
+    final remoteDirectoryUser =
+        await _socialProvider.findDirectoryUserByEmail(email);
+    if (remoteDirectoryUser != null) {
+      return _userRepository.upsertUser(
+        remoteDirectoryUser.copyWith(
+          hasChosenName: true,
+          hasCompletedOnboarding: remoteDirectoryUser.profiles.every(
+            (profile) => profile.hasCompletedDetails,
+          ),
+        ),
+      );
+    }
+
     final metadata = authUser.userMetadata ?? const <String, dynamic>{};
     final accountName =
         (metadata['full_name'] as String?)?.trim().isNotEmpty == true
@@ -209,7 +294,11 @@ class AuthController extends GetxController {
   }
 
   Future<void> _finishSignIn(UserModel user) async {
-    await session.startSession(userId: user.id, accountName: user.name);
+    await session.startSession(
+      userId: user.id,
+      accountName: user.name,
+      hasAiConsent: user.hasAiConsent,
+    );
     await _upsertSocialUser(user);
     Get.offAllNamed(AppRoutes.selectProfile);
   }

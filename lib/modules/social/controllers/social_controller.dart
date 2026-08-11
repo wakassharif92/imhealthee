@@ -8,9 +8,7 @@ import '../../../data/models/food_entry_model.dart';
 import '../../../data/models/social_feed_item.dart';
 import '../../../data/models/step_entry_model.dart';
 import '../../../data/models/user_model.dart';
-import '../../../data/repositories/food_repository.dart';
 import '../../../data/repositories/social_repository.dart';
-import '../../../data/repositories/step_repository.dart';
 import '../../../data/repositories/user_repository.dart';
 import '../../steps/utils/steps_analytics.dart';
 
@@ -61,8 +59,6 @@ class SocialRankItem {
 class SocialController extends GetxController {
   final _repository = Get.find<SocialRepository>();
   final _userRepository = Get.find<UserRepository>();
-  final _foodRepository = Get.find<FoodRepository>();
-  final _stepRepository = Get.find<StepRepository>();
   final _session = Get.find<SessionService>();
 
   final emailController = TextEditingController();
@@ -77,8 +73,8 @@ class SocialController extends GetxController {
   final isLoadingRank = false.obs;
   final pendingConnectionActionId = RxnString();
   final selectedPeopleTab = 'received'.obs;
-  final selectedRankScope = 'subprofile'.obs;
-  final selectedRankMetric = 'food'.obs;
+  final selectedRankScope = 'circle'.obs;
+  final selectedRankMetric = 'steps'.obs;
   final rankItems = <SocialRankItem>[].obs;
 
   final Map<String, UserModel> _directoryUsersByEmail = <String, UserModel>{};
@@ -324,22 +320,10 @@ class SocialController extends GetxController {
   Future<void> loadRankings() async {
     isLoadingRank.value = true;
     try {
-      late final List<SocialRankItem> items;
-      if (selectedRankScope.value == 'subprofile') {
-        if (selectedRankMetric.value == 'food') {
-          items = await _buildSubProfileFoodRankings();
-        } else {
-          items = await _buildSubProfileStepsRankings();
-        }
-      } else {
-        if (selectedRankMetric.value == 'food') {
-          items = await _buildCircleFoodRankings();
-        } else {
-          items = await _buildCircleStepsRankings();
-        }
-      }
+      const cacheKey = 'circle:steps';
+      final items = await _buildCircleStepsRankings();
       rankItems.assignAll(items);
-      _rankCache[_rankCacheKey()] = List<SocialRankItem>.from(items);
+      _rankCache[cacheKey] = List<SocialRankItem>.from(items);
     } catch (error) {
       Get.snackbar('Rank', '$error');
     } finally {
@@ -364,109 +348,13 @@ class SocialController extends GetxController {
   }
 
   Future<void> _restoreOrLoadRankings() async {
-    final cached = _rankCache[_rankCacheKey()];
+    const cacheKey = 'circle:steps';
+    final cached = _rankCache[cacheKey];
     if (cached != null) {
       rankItems.assignAll(cached);
       return;
     }
-
-    if (selectedRankMetric.value == 'steps') {
-      await loadRankings();
-      return;
-    }
-
-    rankItems.clear();
-  }
-
-  String _rankCacheKey() =>
-      '${selectedRankScope.value}:${selectedRankMetric.value}';
-
-  Future<List<SocialRankItem>> _buildSubProfileFoodRankings() async {
-    final user = currentUser.value;
-    if (user == null) {
-      return const <SocialRankItem>[];
-    }
-
-    final items = <_RankScore>[];
-    for (final profile in user.profiles) {
-      final logs = await _foodRepository.getFoodLogs(
-        userId: user.id,
-        profileId: profile.id,
-      );
-      final recentLogs = _recentFoodLogs(logs);
-      final score = _foodScore(recentLogs);
-      items.add(
-        _RankScore(
-          label: profile.name,
-          context: profile.relationship,
-          score: score,
-          scoreLabel: '${recentLogs.length} logs reviewed',
-          insight: _foodInsightText(recentLogs, score),
-        ),
-      );
-    }
-
-    return _rankedItems(items);
-  }
-
-  Future<List<SocialRankItem>> _buildSubProfileStepsRankings() async {
-    final user = currentUser.value;
-    if (user == null) {
-      return const <SocialRankItem>[];
-    }
-
-    final items = <_RankScore>[];
-    for (final profile in user.profiles) {
-      final logs = await _stepRepository.getStepLogs(
-        userId: user.id,
-        profileId: profile.id,
-      );
-      final recentLogs = _recentStepLogs(logs);
-      final totalSteps = recentLogs.fold<int>(0, (sum, item) => sum + item.steps);
-      items.add(
-        _RankScore(
-          label: profile.name,
-          context: profile.relationship,
-          score: totalSteps.toDouble(),
-          scoreLabel: '$totalSteps steps this week',
-          insight: _stepsInsightText(recentLogs, totalSteps),
-        ),
-      );
-    }
-
-    return _rankedItems(items);
-  }
-
-  Future<List<SocialRankItem>> _buildCircleFoodRankings() async {
-    final items = <_RankScore>[];
-    for (final connection in connectedConnections) {
-      final directoryUser = directoryUserForConnection(connection);
-      if (directoryUser == null) {
-        continue;
-      }
-
-      final history = await _repository.getFoodHistory(directoryUser.id);
-      final byProfile = <String, List<FoodEntryModel>>{};
-      for (final entry in history) {
-        byProfile.putIfAbsent(entry.profileId, () => <FoodEntryModel>[]).add(entry);
-      }
-
-      for (final profile in directoryUser.profiles) {
-        final logs = _recentFoodLogs(byProfile[profile.id] ?? const <FoodEntryModel>[]);
-        final score = _foodScore(logs);
-        items.add(
-          _RankScore(
-            label: profile.name,
-            context: directoryUser.name,
-            score: score,
-            scoreLabel: '${logs.length} logs reviewed',
-            insight: _foodInsightText(logs, score),
-          ),
-        );
-      }
-    }
-
-    return _rankedItems(items);
+    await loadRankings();
   }
 
   Future<List<SocialRankItem>> _buildCircleStepsRankings() async {
@@ -478,106 +366,26 @@ class SocialController extends GetxController {
       }
 
       final snapshot = await loadStepsForConnection(connection);
-      for (final group in snapshot.groups) {
-        final recentLogs = _recentStepLogs(group.history);
-        final totalSteps = recentLogs.fold<int>(0, (sum, item) => sum + item.steps);
-        items.add(
-          _RankScore(
-            label: group.profileName,
-            context: directoryUser.name,
-            score: totalSteps.toDouble(),
-            scoreLabel: '$totalSteps steps this week',
-            insight: _stepsInsightText(recentLogs, totalSteps),
-          ),
-        );
-      }
+      final recentLogs = _recentStepLogs(snapshot.history);
+      final totalSteps =
+          recentLogs.fold<int>(0, (sum, item) => sum + item.steps);
+      items.add(
+        _RankScore(
+          label: directoryUser.name,
+          context: directoryUser.email,
+          score: totalSteps.toDouble(),
+          scoreLabel: '$totalSteps steps this week',
+          insight: _stepsInsightText(recentLogs, totalSteps),
+        ),
+      );
     }
 
     return _rankedItems(items);
   }
 
-  List<FoodEntryModel> _recentFoodLogs(List<FoodEntryModel> logs) {
-    final cutoff = DateTime.now().subtract(const Duration(days: 7));
-    return logs.where((entry) => entry.createdAt.isAfter(cutoff)).toList();
-  }
-
   List<StepEntryModel> _recentStepLogs(List<StepEntryModel> logs) {
     final cutoff = DateTime.now().subtract(const Duration(days: 7));
     return logs.where((entry) => entry.date.isAfter(cutoff)).toList();
-  }
-
-  double _foodScore(List<FoodEntryModel> logs) {
-    if (logs.isEmpty) {
-      return 0;
-    }
-
-    const healthyKeywords = [
-      'salad',
-      'fruit',
-      'vegetable',
-      'veggie',
-      'grilled',
-      'boiled',
-      'oats',
-      'yogurt',
-      'dal',
-      'lentil',
-      'egg',
-      'chicken',
-      'fish',
-      'smoothie',
-      'rice',
-      'roti',
-    ];
-    const indulgentKeywords = [
-      'burger',
-      'pizza',
-      'fries',
-      'fried',
-      'cake',
-      'ice cream',
-      'cola',
-      'soda',
-      'shawarma',
-      'paratha',
-      'biryani',
-      'dessert',
-      'chips',
-      'donut',
-      'rusk',
-    ];
-
-    var score = 0.0;
-    for (final log in logs) {
-      final text = (log.text ?? '').toLowerCase();
-      for (final word in healthyKeywords) {
-        if (text.contains(word)) {
-          score += 2;
-        }
-      }
-      for (final word in indulgentKeywords) {
-        if (text.contains(word)) {
-          score -= 1.5;
-        }
-      }
-      if (text.trim().isNotEmpty) {
-        score += 0.5;
-      }
-    }
-    return score;
-  }
-
-  String _foodInsightText(List<FoodEntryModel> logs, double score) {
-    if (logs.isEmpty) {
-      return 'No recent food logs to rank yet.';
-    }
-    if (score >= 8) {
-      return 'Looks the most balanced this week.';
-    }
-    if (score >= 3) {
-      return 'Looks fairly balanced this week.';
-    }
-    return 'Needs a bit more balance this week.';
   }
 
   String _stepsInsightText(List<StepEntryModel> logs, int totalSteps) {

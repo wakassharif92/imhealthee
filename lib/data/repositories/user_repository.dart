@@ -28,6 +28,10 @@ class UserRepository {
     );
   }
 
+  Future<UserModel> upsertUser(UserModel user) {
+    return _provider.upsertUser(user);
+  }
+
   Future<UserModel> addProfile({
     required String userId,
     required String name,
@@ -47,6 +51,18 @@ class UserRepository {
     return _provider.updatePublicStatus(userId: userId, isPublic: isPublic);
   }
 
+  Future<UserModel> updateAiConsent({
+    required String userId,
+    required bool hasAiConsent,
+    DateTime? grantedAt,
+  }) {
+    return _provider.updateAiConsent(
+      userId: userId,
+      hasAiConsent: hasAiConsent,
+      grantedAt: grantedAt,
+    );
+  }
+
   Future<UserModel> updateAccountName({
     required String userId,
     required String name,
@@ -59,6 +75,7 @@ class UserRepository {
     required String profileId,
     required String name,
     required double heightCm,
+    required double weightKg,
     required String heightDisplayUnit,
     required DateTime dateOfBirth,
     required String country,
@@ -69,6 +86,7 @@ class UserRepository {
       profileId: profileId,
       name: name,
       heightCm: heightCm,
+      weightKg: weightKg,
       heightDisplayUnit: heightDisplayUnit,
       dateOfBirth: dateOfBirth,
       country: country,
@@ -81,6 +99,7 @@ class UserRepository {
     required String profileId,
     required String name,
     required double heightCm,
+    required double weightKg,
     required String heightDisplayUnit,
     required DateTime dateOfBirth,
     required String country,
@@ -91,10 +110,15 @@ class UserRepository {
       profileId: profileId,
       name: name,
       heightCm: heightCm,
+      weightKg: weightKg,
       heightDisplayUnit: heightDisplayUnit,
       dateOfBirth: dateOfBirth,
       country: country,
       gender: gender,
     );
+  }
+
+  Future<void> deleteAccount(String userId) {
+    return _provider.deleteAccount(userId);
   }
 }

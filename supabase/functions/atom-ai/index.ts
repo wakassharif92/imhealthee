@@ -7,6 +7,10 @@ type FoodEntryPayload = {
 
 type AtomAiRequest =
   | {
+      type: "food_scan";
+      image_url?: string | null;
+    }
+  | {
       type: "food_entry";
       entry?: FoodEntryPayload;
     }
@@ -29,6 +33,13 @@ type StructuredInsight = {
   suggestion: string;
   estimated_calories: string;
   atom_ai_says: string;
+};
+
+type FoodScanResponse = {
+  food_detected: boolean;
+  detected_food: string;
+  estimated_amount: string;
+  message: string;
 };
 
 const corsHeaders = {
@@ -58,6 +69,23 @@ const developerPrompt = [
   "Always make it clear that health judgments and calories are estimates.",
 ].join(" ");
 
+const foodScanDeveloperPrompt = [
+  "You are Atom AI for IMHealthee.",
+  "Your job is to look at a meal photo and decide whether it contains visible food.",
+  "You can recognize multilingual and regional foods, including English, Roman Urdu, Arabic transliteration, French, and mixed-language dishes.",
+  "Estimate a likely visible amount of the food too, such as grams, pieces, cups, slices, or packet size when possible.",
+  "If the food appears to be packaged, mention the likely packet or serving amount, such as '1 small packet (about 45 g)' or '1 can (330 ml)'.",
+  "If an exact amount is unclear, give a cautious estimate based on the visible portion size and common serving size.",
+  "Return only valid JSON with no markdown and no extra text.",
+  'Use this exact shape: {"food_detected":true,"detected_food":"Chicken biryani","estimated_amount":"about 250 g","message":"Short helpful sentence."}',
+  "food_detected must be true only if actual food is visible.",
+  "detected_food must be a short editable food description, like 'Chicken biryani with raita' or 'Fruit chaat'.",
+  "estimated_amount must be a short editable amount string, like 'about 250 g', '2 slices', '1 bowl', or '1 small packet (about 45 g)'.",
+  "If no food is clearly visible, set food_detected to false and leave detected_food empty.",
+  "If no food is clearly visible, leave estimated_amount empty too.",
+  "message should be one short sentence. If no food is detected, clearly say that no food was detected in the image.",
+].join(" ");
+
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -74,6 +102,10 @@ Deno.serve(async (request) => {
 
     const model = Deno.env.get("OPENAI_MODEL") ?? "gpt-4.1-mini";
     const body = (await request.json()) as AtomAiRequest;
+
+    if (body.type === "food_scan") {
+      return await handleFoodScan(body, apiKey, model);
+    }
 
     const payload = buildOpenAiInput(body);
     const aiResponse = await fetch("https://api.openai.com/v1/responses", {
@@ -208,6 +240,69 @@ function buildUserPrompt(body: AtomAiRequest): string {
   ].join("\n");
 }
 
+async function handleFoodScan(
+  body: Extract<AtomAiRequest, { type: "food_scan" }>,
+  apiKey: string,
+  model: string,
+) {
+  const imageUrl = body.image_url?.trim();
+  if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) {
+    return jsonResponse({ error: "A valid image_url is required for food_scan." }, 400);
+  }
+
+  const aiResponse = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      input: [
+        {
+          role: "developer",
+          content: [{ type: "input_text", text: foodScanDeveloperPrompt }],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text:
+                "Identify the food in this image. If there is no visible food, say so in the JSON.",
+            },
+            {
+              type: "input_image",
+              image_url: imageUrl,
+            },
+          ],
+        },
+      ],
+      max_output_tokens: 180,
+    }),
+  });
+
+  const data = await aiResponse.json();
+  if (!aiResponse.ok) {
+    const message =
+      typeof data?.error?.message === "string"
+        ? data.error.message
+        : "OpenAI food scan request failed.";
+    return jsonResponse({ error: message }, aiResponse.status);
+  }
+
+  const rawText = extractOutputText(data);
+  if (!rawText) {
+    return jsonResponse(
+      { error: "OpenAI returned an empty food scan response." },
+      502,
+    );
+  }
+
+  const parsed = parseFoodScan(rawText);
+  return jsonResponse(parsed);
+}
+
 function normalizeText(value?: string | null): string {
   return (value ?? "").trim().replace(/\s+/g, " ");
 }
@@ -264,6 +359,19 @@ function parseStructuredInsight(raw: string): StructuredInsight {
   }
 
   return details;
+}
+
+function parseFoodScan(raw: string): FoodScanResponse {
+  const normalized = raw.trim();
+  const jsonText = extractJsonObject(normalized);
+  const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+
+  return {
+    food_detected: Boolean(parsed.food_detected),
+    detected_food: stringValue(parsed.detected_food),
+    estimated_amount: stringValue(parsed.estimated_amount),
+    message: stringValue(parsed.message),
+  };
 }
 
 function extractJsonObject(raw: string): string {

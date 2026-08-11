@@ -14,15 +14,24 @@ class SocialProvider {
 
   Future<void> upsertAppUser(UserModel user) async {
     try {
+      final selfProfile = user.profiles.cast<dynamic>().firstWhere(
+            (profile) => profile.relationship.toLowerCase() == 'self',
+            orElse: () => user.profiles.isNotEmpty ? user.profiles.first : null,
+          );
       await _client.from(AppConfig.appUsersTable).upsert({
         'app_user_id': user.id,
         'email': user.email.trim().toLowerCase(),
         'name': user.name.trim(),
-        'height_cm': user.heightCm,
-        'height_display_unit': user.heightDisplayUnit,
-        'date_of_birth': user.dateOfBirth?.toIso8601String(),
-        'country': user.country,
-        'gender': user.gender,
+        'has_ai_consent': user.hasAiConsent,
+        'ai_consent_granted_at': user.aiConsentGrantedAt?.toIso8601String(),
+        'height_cm': selfProfile?.heightCm ?? user.heightCm,
+        'weight_kg': selfProfile?.weightKg ?? user.weightKg,
+        'height_display_unit':
+            selfProfile?.heightDisplayUnit ?? user.heightDisplayUnit,
+        'date_of_birth': selfProfile?.dateOfBirth?.toIso8601String() ??
+            user.dateOfBirth?.toIso8601String(),
+        'country': selfProfile?.country ?? user.country,
+        'gender': selfProfile?.gender ?? user.gender,
         'profiles': user.profiles.map((profile) => profile.toJson()).toList(),
       }, onConflict: 'email');
     } on PostgrestException catch (error) {
@@ -88,13 +97,11 @@ class SocialProvider {
       return const <UserModel>[];
     }
     try {
-      final response = await _client
-          .from(AppConfig.appUsersTable)
-          .select()
-          .inFilter(
-            'email',
-            emails.map((email) => email.trim().toLowerCase()).toList(),
-          );
+      final response =
+          await _client.from(AppConfig.appUsersTable).select().inFilter(
+                'email',
+                emails.map((email) => email.trim().toLowerCase()).toList(),
+              );
       return (response as List<dynamic>)
           .map((item) => _userFromDirectory(item as Map<String, dynamic>))
           .toList();
@@ -143,12 +150,10 @@ class SocialProvider {
     }
 
     try {
-      final existing = await _client
-          .from(AppConfig.socialConnectionsTable)
-          .select()
-          .or(
-            'and(sender_email.eq.$normalizedSender,recipient_email.eq.$normalizedRecipient),and(sender_email.eq.$normalizedRecipient,recipient_email.eq.$normalizedSender)',
-          );
+      final existing =
+          await _client.from(AppConfig.socialConnectionsTable).select().or(
+                'and(sender_email.eq.$normalizedSender,recipient_email.eq.$normalizedRecipient),and(sender_email.eq.$normalizedRecipient,recipient_email.eq.$normalizedSender)',
+              );
 
       if ((existing as List<dynamic>).isNotEmpty) {
         throw Exception('A connection already exists or is pending.');
@@ -174,8 +179,7 @@ class SocialProvider {
     try {
       await _client
           .from(AppConfig.socialConnectionsTable)
-          .update({'status': 'accepted'})
-          .eq('id', connectionId);
+          .update({'status': 'accepted'}).eq('id', connectionId);
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
     } on SocketException {
@@ -189,7 +193,7 @@ class SocialProvider {
     return UserModel.fromJson({
       ...json,
       'id': json['app_user_id'] ?? json['id'],
-      'isPublic': true,
+      'isPublic': json['isPublic'] as bool? ?? false,
       'profiles': json['profiles'] ?? const [],
     });
   }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/services/session_service.dart';
+import '../../../core/services/subscription_service.dart';
 import '../../../data/models/account_profile_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/providers/social_provider.dart';
@@ -12,6 +13,7 @@ class ProfilePickerController extends GetxController {
   final _session = Get.find<SessionService>();
   final _repository = Get.find<UserRepository>();
   final _socialProvider = Get.find<SocialProvider>();
+  final _subscriptionService = Get.find<SubscriptionService>();
 
   final Rxn<UserModel> user = Rxn<UserModel>();
   final isLoading = false.obs;
@@ -23,6 +25,7 @@ class ProfilePickerController extends GetxController {
   final selectedGender = ''.obs;
   final selectedHeightUnit = 'cm'.obs;
   final selectedHeightValue = 170.0.obs;
+  final selectedWeightValue = 65.0.obs;
   final selectedDateOfBirth = Rxn<DateTime>();
   final pendingProfileId = RxnString();
 
@@ -91,6 +94,7 @@ class ProfilePickerController extends GetxController {
     countryController.text = profile.country ?? '';
     selectedGender.value = profile.gender ?? '';
     selectedDateOfBirth.value = profile.dateOfBirth;
+    selectedWeightValue.value = profile.weightKg?.clamp(20, 200) ?? 65;
 
     final unit = profile.heightDisplayUnit == 'ft' ? 'ft' : 'cm';
     selectedHeightUnit.value = unit;
@@ -127,6 +131,8 @@ class ProfilePickerController extends GetxController {
     final inches = totalInches % 12;
     return '$feet\'$inches"';
   }
+
+  String weightLabel() => '${selectedWeightValue.value.round()} kg';
 
   Future<void> pickDateOfBirth() async {
     final now = DateTime.now();
@@ -182,6 +188,7 @@ class ProfilePickerController extends GetxController {
     final heightCm = selectedHeightUnit.value == 'ft'
         ? _feetToCm(selectedHeightValue.value)
         : selectedHeightValue.value;
+    final weightKg = selectedWeightValue.value;
 
     isUpdatingProfileDetails.value = true;
     try {
@@ -190,6 +197,7 @@ class ProfilePickerController extends GetxController {
         profileId: profileId,
         name: trimmedName,
         heightCm: double.parse(heightCm.toStringAsFixed(1)),
+        weightKg: double.parse(weightKg.toStringAsFixed(1)),
         heightDisplayUnit: selectedHeightUnit.value,
         dateOfBirth: dob,
         country: trimmedCountry,
@@ -227,6 +235,11 @@ class ProfilePickerController extends GetxController {
     final relationship = relationshipController.text.trim();
     if (name.isEmpty) {
       Get.snackbar('Add profile', 'Enter a profile name.');
+      return;
+    }
+    final currentProfiles = user.value?.profiles.length ?? 0;
+    final canAdd = await _subscriptionService.canAddProfile(currentProfiles);
+    if (!canAdd) {
       return;
     }
     isLoading.value = true;
@@ -380,7 +393,7 @@ class _RequiredProfileDetailsView extends GetView<ProfilePickerController> {
               ),
               const SizedBox(height: 10),
               Text(
-                'We need the profile name, height, date of birth, country, and gender before continuing.',
+                'We need the profile name, height, weight, date of birth, country, and gender before continuing.',
                 style: Get.textTheme.bodyLarge?.copyWith(height: 1.4),
               ),
               const SizedBox(height: 22),
@@ -431,6 +444,23 @@ class _RequiredProfileDetailsView extends GetView<ProfilePickerController> {
                       controller.selectedHeightUnit.value == 'cm' ? 100 : 38,
                   onChanged: (value) =>
                       controller.selectedHeightValue.value = value,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Obx(
+                () => Text(
+                  'Weight: ${controller.weightLabel()}',
+                  style: Get.textTheme.titleMedium,
+                ),
+              ),
+              Obx(
+                () => Slider(
+                  value: controller.selectedWeightValue.value,
+                  min: 20,
+                  max: 200,
+                  divisions: 180,
+                  onChanged: (value) =>
+                      controller.selectedWeightValue.value = value,
                 ),
               ),
               const SizedBox(height: 8),

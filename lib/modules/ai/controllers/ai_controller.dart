@@ -2,6 +2,7 @@ import 'package:get/get.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/session_service.dart';
+import '../../../core/services/subscription_service.dart';
 import '../../../data/models/analysis_model.dart';
 import '../../../data/models/food_entry_model.dart';
 import '../../../data/repositories/ai_repository.dart';
@@ -11,6 +12,7 @@ class AIController extends GetxController {
 
   final _repository = Get.find<AIRepository>();
   final _session = Get.find<SessionService>();
+  final _subscriptionService = Get.find<SubscriptionService>();
 
   final analyses = <AnalysisModel>[].obs;
   final isLoading = false.obs;
@@ -90,16 +92,19 @@ class AIController extends GetxController {
   }
 
   Future<AnalysisModel> saveFoodInsight(FoodEntryModel entry) async {
+    _requireAiConsent();
     final analysis = await _repository.createFoodEntryInsight(
       userId: _session.userId.value,
       profileId: _requireProfileId(),
       entry: entry,
     );
+    await _subscriptionService.consumeAi();
     _insertAnalysis(analysis);
     return analysis;
   }
 
   Future<AnalysisModel> saveDailyInsight(DateTime date) async {
+    _requireAiConsent();
     final title = _isSameDay(date, DateTime.now())
         ? "Today's insight"
         : _isSameDay(
@@ -114,6 +119,7 @@ class AIController extends GetxController {
       date: date,
       title: title,
     );
+    await _subscriptionService.consumeAi();
     _insertAnalysis(analysis);
     return analysis;
   }
@@ -139,6 +145,7 @@ class AIController extends GetxController {
   }
 
   Future<AnalysisModel> runComparison(String type) async {
+    _requireAiConsent();
     actionInProgress.value = type;
     try {
       final analysis = await _repository.createComparisonInsight(
@@ -146,6 +153,7 @@ class AIController extends GetxController {
         profileId: _requireProfileId(),
         type: type,
       );
+      await _subscriptionService.consumeAi();
       _insertAnalysis(analysis);
       return analysis;
     } finally {
@@ -166,6 +174,17 @@ class AIController extends GetxController {
     }
   }
 
+  Future<bool> canUseAi(String featureName) {
+    if (!_session.hasGrantedAiConsent.value) {
+      Get.snackbar(
+        'Atom AI',
+        'Please allow AI data sharing first to use $featureName.',
+      );
+      return Future<bool>.value(false);
+    }
+    return _subscriptionService.canUseAi(featureName: featureName);
+  }
+
   void _insertAnalysis(AnalysisModel analysis) {
     analyses.removeWhere((item) => item.id == analysis.id);
     analyses.insert(0, analysis);
@@ -177,6 +196,12 @@ class AIController extends GetxController {
       throw Exception('Choose a profile before using Atom AI.');
     }
     return profileId;
+  }
+
+  void _requireAiConsent() {
+    if (!_session.hasGrantedAiConsent.value) {
+      throw Exception('Please allow AI data sharing before using Atom AI.');
+    }
   }
 
   bool _isSameDay(DateTime a, DateTime b) {

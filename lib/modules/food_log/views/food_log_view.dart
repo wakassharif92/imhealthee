@@ -213,11 +213,21 @@ class _FoodDaySectionState extends State<_FoodDaySection> {
               ),
               child: InkWell(
                 borderRadius: BorderRadius.circular(999),
-                onTap: () => _showDailyInsightsSheet(
-                  context: context,
-                  date: activeEntry.createdAt,
-                  entries: widget.entries,
-                ),
+                onTap: () async {
+                  final canUseAi = await Get.find<AIController>()
+                      .canUseAi('Day insights');
+                  if (!canUseAi) {
+                    return;
+                  }
+                  if (!context.mounted) {
+                    return;
+                  }
+                  await _showDailyInsightsSheet(
+                    context: context,
+                    date: activeEntry.createdAt,
+                    entries: widget.entries,
+                  );
+                },
                 child: Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -389,10 +399,20 @@ class _FoodLogCard extends StatelessWidget {
                 ],
               ),
               child: InkWell(
-                onTap: () => _showFoodInsightsSheet(
-                  context: context,
-                  entry: entry,
-                ),
+                onTap: () async {
+                  final canUseAi = await Get.find<AIController>()
+                      .canUseAi('Meal AI insights');
+                  if (!canUseAi) {
+                    return;
+                  }
+                  if (!context.mounted) {
+                    return;
+                  }
+                  await _showFoodInsightsSheet(
+                    context: context,
+                    entry: entry,
+                  );
+                },
                 borderRadius: BorderRadius.circular(999),
                 child: Row(
                   children: [

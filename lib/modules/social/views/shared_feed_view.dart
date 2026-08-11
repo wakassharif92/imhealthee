@@ -391,120 +391,26 @@ class _RankView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return RefreshIndicator(
       onRefresh: controller.loadRankings,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
-          Obx(
-            () => Row(
-              children: [
-                Expanded(
-                  child: _RankPill(
-                    label: 'Your Profiles',
-                    isActive:
-                        controller.selectedRankScope.value == 'subprofile',
-                    onTap: () => controller.setRankScope('subprofile'),
-                    compact: false,
-                  ),
+          const SizedBox(height: 16),
+          Text(
+            'Circle steps rank',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _RankPill(
-                    label: 'Your Circle',
-                    isActive: controller.selectedRankScope.value == 'circle',
-                    onTap: () => controller.setRankScope('circle'),
-                    compact: false,
-                  ),
-                ),
-              ],
-            ),
           ),
-          const SizedBox(height: 12),
-          Obx(
-            () => Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _RankPill(
-                  label: 'Food',
-                  isActive: controller.selectedRankMetric.value == 'food',
-                  onTap: () => controller.setRankMetric('food'),
-                  compact: true,
+          const SizedBox(height: 8),
+          Text(
+            'See which connected user has taken the most steps this week.',
+            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  height: 1.35,
                 ),
-                const SizedBox(width: 10),
-                _RankPill(
-                  label: 'Steps',
-                  isActive: controller.selectedRankMetric.value == 'steps',
-                  onTap: () => controller.setRankMetric('steps'),
-                  compact: true,
-                ),
-              ],
-            ),
           ),
-          Obx(() {
-            if (controller.selectedRankMetric.value != 'food') {
-              return const SizedBox(height: 16);
-            }
-
-            return Padding(
-              padding: const EdgeInsets.only(top: 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Material(
-                  color: const Color(0xFF3D5308),
-                  borderRadius: BorderRadius.circular(999),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: controller.isLoadingRank.value
-                        ? null
-                        : controller.loadRankings,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.auto_awesome_outlined,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'AI Rank',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleSmall
-                                ?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                          if (controller.isLoadingRank.value) ...[
-                            const SizedBox(width: 8),
-                            SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  colors.onPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }),
           const SizedBox(height: 16),
           Obx(() {
             if (controller.isLoadingRank.value &&
@@ -537,53 +443,6 @@ class _RankView extends StatelessWidget {
             );
           }),
         ],
-      ),
-    );
-  }
-}
-
-class _RankPill extends StatelessWidget {
-  const _RankPill({
-    required this.label,
-    required this.isActive,
-    required this.onTap,
-    required this.compact,
-  });
-
-  final String label;
-  final bool isActive;
-  final VoidCallback onTap;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    const activeColor = Color(0xFF3D5308);
-    return Material(
-      color: isActive ? activeColor : Colors.white,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          constraints: compact ? null : const BoxConstraints(minHeight: 52),
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 18 : 16,
-            vertical: compact ? 9 : 12,
-          ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: activeColor.withValues(alpha: 0.7)),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: isActive ? Colors.white : activeColor,
-                  fontWeight: FontWeight.w700,
-                  fontSize: compact ? 14 : null,
-                ),
-          ),
-        ),
       ),
     );
   }

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/session_service.dart';
+import '../../../core/services/subscription_service.dart';
+import '../../../data/repositories/ai_repository.dart';
 import '../../../data/models/food_entry_model.dart';
 import '../../../data/repositories/food_repository.dart';
 
@@ -11,6 +14,9 @@ class FoodController extends GetxController {
 
   final _foodRepository = Get.find<FoodRepository>();
   final _session = Get.find<SessionService>();
+  final _subscriptionService = Get.find<SubscriptionService>();
+  final _aiRepository = Get.find<AIRepository>();
+  final _imagePicker = ImagePicker();
   Worker? _profileWorker;
 
   final foodList = <FoodEntryModel>[].obs;
@@ -20,6 +26,9 @@ class FoodController extends GetxController {
   final textController = TextEditingController();
   final useManualTime = false.obs;
   final manualLoggedAt = Rxn<DateTime>();
+  final selectedImageUrl = RxnString();
+  final selectedImageLocalPath = RxnString();
+  final isScanningImage = false.obs;
 
   void setUseManualTime(bool value) {
     useManualTime.value = value;
@@ -28,28 +37,51 @@ class FoodController extends GetxController {
     }
   }
 
-  Future<void> pickManualLoggedTime(BuildContext context) async {
+  Future<void> pickManualLoggedDateTime(BuildContext context) async {
     final now = DateTime.now();
     final initial = manualLoggedAt.value ?? now;
-    final picked = await showTimePicker(
+
+    final pickedDate = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: now,
+    );
+    if (pickedDate == null) {
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
+
+    final pickedTime = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(initial),
     );
-    if (picked == null) {
+    if (pickedTime == null) {
       return;
     }
 
     manualLoggedAt.value = DateTime(
-      now.year,
-      now.month,
-      now.day,
-      picked.hour,
-      picked.minute,
+      pickedDate.year,
+      pickedDate.month,
+      pickedDate.day,
+      pickedTime.hour,
+      pickedTime.minute,
     );
   }
 
   void clearManualLoggedTime() {
     manualLoggedAt.value = null;
+  }
+
+  Future<void> clearSelectedImage({bool deleteRemote = true}) async {
+    final imageUrl = selectedImageUrl.value;
+    if (deleteRemote && imageUrl != null && imageUrl.isNotEmpty) {
+      await _foodRepository.deleteFoodImage(imageUrl);
+    }
+    selectedImageUrl.value = null;
+    selectedImageLocalPath.value = null;
   }
 
   @override
@@ -108,7 +140,7 @@ class FoodController extends GetxController {
       return;
     }
     if (useManualTime.value && manualLoggedAt.value == null) {
-      Get.snackbar('Food log', 'Please set manual time.');
+      Get.snackbar('Food log', 'Please set date and time.');
       return;
     }
 
@@ -118,7 +150,7 @@ class FoodController extends GetxController {
         userId: _session.userId.value,
         profileId: _session.activeProfileId.value ?? '',
         text: text,
-        imageUrl: null,
+        imageUrl: selectedImageUrl.value,
         visibility: AppConstants.visibilityPrivate,
         createdAt: useManualTime.value ? manualLoggedAt.value : null,
       );
@@ -130,6 +162,7 @@ class FoodController extends GetxController {
       textController.clear();
       setUseManualTime(false);
       clearManualLoggedTime();
+      await clearSelectedImage(deleteRemote: false);
       Get.back<void>();
       Get.snackbar('Food log', 'Meal saved successfully.');
     } catch (error) {
@@ -137,6 +170,81 @@ class FoodController extends GetxController {
     } finally {
       isLoading.value = false;
     }
+  }
+
+  Future<void> onTapCamera() async {
+    if (isScanningImage.value) {
+      return;
+    }
+    final canUseImage = await _subscriptionService.canUseImageScan();
+    if (!canUseImage) {
+      return;
+    }
+
+    final pickedFile = await _imagePicker.pickImage(
+      source: ImageSource.camera,
+      imageQuality: 88,
+      maxWidth: 1800,
+    );
+    if (pickedFile == null) {
+      return;
+    }
+
+    isScanningImage.value = true;
+    String? uploadedImageUrl;
+    try {
+      final profileId = _session.activeProfileId.value ?? '';
+      uploadedImageUrl = await _foodRepository.uploadFoodImage(
+        userId: _session.userId.value,
+        profileId: profileId,
+        localPath: pickedFile.path,
+      );
+
+      final scanResult =
+          await _aiRepository.scanFoodFromImage(imageUrl: uploadedImageUrl);
+
+      if (!scanResult.foodDetected || scanResult.detectedFood.isEmpty) {
+        await _foodRepository.deleteFoodImage(uploadedImageUrl);
+        await _showNoFoodDetectedDialog();
+        return;
+      }
+
+      selectedImageLocalPath.value = pickedFile.path;
+      selectedImageUrl.value = uploadedImageUrl;
+      textController.text = [
+        scanResult.detectedFood,
+        if (scanResult.estimatedAmount.isNotEmpty) scanResult.estimatedAmount,
+      ].join(' - ');
+      textController.selection = TextSelection.fromPosition(
+        TextPosition(offset: textController.text.length),
+      );
+      await _subscriptionService.consumeImageScan();
+    } catch (error) {
+      if (uploadedImageUrl != null) {
+        await _foodRepository.deleteFoodImage(uploadedImageUrl);
+      }
+      Get.snackbar('Camera', '$error');
+    } finally {
+      isScanningImage.value = false;
+    }
+  }
+
+  Future<void> _showNoFoodDetectedDialog() async {
+    await Get.dialog<void>(
+      AlertDialog(
+        title: const Text('No food detected'),
+        content: const Text(
+          'Our AI did not detect any food in this image. Please try again with a clearer meal photo.',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Get.back<void>(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+      barrierDismissible: true,
+    );
   }
 
   @override

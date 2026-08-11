@@ -1,6 +1,10 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/widgets/app_gradient_background.dart';
 import '../../../data/models/subscription_status_model.dart';
 import '../controllers/subscription_controller.dart';
@@ -32,7 +36,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                     const SizedBox(width: 14),
                     Text(
                       'Membership',
-                      style: textTheme.headlineSmall?.copyWith(
+                      style: textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: colors.onSurface,
                       ),
@@ -54,7 +58,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                       const SizedBox(height: 22),
                       Text(
                         'Active plan',
-                        style: textTheme.titleMedium?.copyWith(
+                        style: textTheme.titleSmall?.copyWith(
                           color: colors.onSurface.withValues(alpha: 0.62),
                           fontWeight: FontWeight.w600,
                         ),
@@ -66,7 +70,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                             : status.plan == SubscriptionPlan.monthly
                                 ? 'Pro Monthly'
                                 : 'Pro Yearly',
-                        style: textTheme.headlineSmall?.copyWith(
+                        style: textTheme.titleLarge?.copyWith(
                           fontWeight: FontWeight.w700,
                           color: colors.onSurface,
                         ),
@@ -78,7 +82,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                             : status.isPremium
                                 ? 'Your membership renews on ${controller.formatDate(status.renewalDate)}.'
                                 : 'You are currently using the free plan.',
-                        style: textTheme.bodyLarge?.copyWith(height: 1.4),
+                        style: textTheme.bodyMedium?.copyWith(height: 1.4),
                       ),
                     ],
                   ),
@@ -90,7 +94,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                     children: [
                       Text(
                         'Actions',
-                        style: textTheme.titleLarge?.copyWith(
+                        style: textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                           color: colors.onSurface,
                         ),
@@ -98,7 +102,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                       const SizedBox(height: 14),
                       Text(
                         'Open plan details to compare memberships, view benefits, and manage billing options.',
-                        style: textTheme.bodyLarge?.copyWith(height: 1.45),
+                        style: textTheme.bodyMedium?.copyWith(height: 1.45),
                       ),
                       const SizedBox(height: 22),
                       _PrimaryMembershipButton(
@@ -140,7 +144,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                     children: [
                       Text(
                         'Remaining tokens',
-                        style: textTheme.titleLarge?.copyWith(
+                        style: textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                           color: colors.onSurface,
                         ),
@@ -148,7 +152,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                       const SizedBox(height: 14),
                       Text(
                         'Your remaining monthly allowance based on the current plan.',
-                        style: textTheme.bodyLarge?.copyWith(height: 1.45),
+                        style: textTheme.bodyMedium?.copyWith(height: 1.45),
                       ),
                       const SizedBox(height: 24),
                       _TokenRow(
@@ -196,10 +200,23 @@ class SubscriptionView extends GetView<SubscriptionController> {
 class PlanDetailsView extends GetView<SubscriptionController> {
   const PlanDetailsView({Key? key}) : super(key: key);
 
+  Future<void> _openExternalLink(String url) async {
+    final opened = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened) {
+      Get.snackbar('Links', 'Could not open the link right now.');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
+    final storeName = defaultTargetPlatform == TargetPlatform.iOS
+        ? 'App Store'
+        : 'Google Play';
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -207,6 +224,7 @@ class PlanDetailsView extends GetView<SubscriptionController> {
         child: SafeArea(
           child: Obx(() {
             final status = controller.status.value;
+            final storeStatus = controller.storeProductsStatus.value;
             if (status == null) {
               return const Center(child: CircularProgressIndicator());
             }
@@ -260,6 +278,29 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                   onTap: () => controller.selectPlan(SubscriptionPlan.yearly),
                 ),
                 const SizedBox(height: 18),
+                if (storeStatus != null && !storeStatus.hasAllProducts) ...[
+                  _SimpleCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'App Store availability',
+                          style: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: colors.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          storeStatus.errorMessage ??
+                              'Some subscription products are not available right now. Please try again later or restore an existing purchase.',
+                          style: textTheme.bodyMedium?.copyWith(height: 1.45),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                ],
                 _SimpleCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -298,8 +339,8 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                         'Free accounts can keep using the app within the free monthly limits. Upgrade to Pro anytime for higher usage limits.',
                       ),
                       const SizedBox(height: 14),
-                      const _NoteText(
-                        'Paid plans renew through the App Store or Google Play. You can cancel from your device subscription settings.',
+                      _NoteText(
+                        'Paid plans renew through $storeName. You can cancel from your device subscription settings.',
                       ),
                       const SizedBox(height: 14),
                       const _NoteText(
@@ -317,26 +358,36 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                             height: 1.45,
                             color: colors.onSurface,
                           ),
-                          children: const [
-                            TextSpan(
+                          children: [
+                            const TextSpan(
                               text: 'By continuing, you agree to the ',
                             ),
                             TextSpan(
                               text: 'Privacy Policy',
+                              recognizer: TapGestureRecognizer()
+                                ..onTap = () => _openExternalLink(
+                                      AppConfig.privacyPolicyUrl,
+                                    ),
                               style: TextStyle(
                                 decoration: TextDecoration.underline,
                                 fontWeight: FontWeight.w700,
+                                color: colors.onSurface,
                               ),
                             ),
-                            TextSpan(text: ' and '),
+                            const TextSpan(text: ' and '),
                             TextSpan(
                               text: 'Terms of Use',
+                              recognizer: TapGestureRecognizer()
+                                ..onTap = () => _openExternalLink(
+                                      AppConfig.termsOfUseUrl,
+                                    ),
                               style: TextStyle(
                                 decoration: TextDecoration.underline,
                                 fontWeight: FontWeight.w700,
+                                color: colors.onSurface,
                               ),
                             ),
-                            TextSpan(text: ' (EULA).'),
+                            const TextSpan(text: ' (EULA).'),
                           ],
                         ),
                       ),
@@ -345,7 +396,8 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                         label: controller.isPurchasing.value
                             ? 'Processing...'
                             : controller.planButtonLabel(),
-                        onTap: controller.isPurchasing.value
+                        onTap: controller.isPurchasing.value ||
+                                !controller.canBuySelectedPlan()
                             ? null
                             : () async {
                                 await controller.continueWithSelectedPlan();
@@ -353,9 +405,18 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                                   return;
                                 }
                                 if (Get.currentRoute.isNotEmpty) {
-                                  Get.back();
+                                  // Get.back();
                                 }
                               },
+                      ),
+                      const SizedBox(height: 14),
+                      _SecondaryMembershipButton(
+                        label: controller.isRestoring.value
+                            ? 'Restoring...'
+                            : 'Restore purchases',
+                        onTap: controller.isRestoring.value
+                            ? null
+                            : controller.restorePurchases,
                       ),
                     ],
                   ),
@@ -425,14 +486,14 @@ class _PillLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
       decoration: BoxDecoration(
         color: colors.primary,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         text,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
               color: Colors.white,
               fontWeight: FontWeight.w700,
             ),
@@ -459,7 +520,7 @@ class _PrimaryMembershipButton extends StatelessWidget {
         style: FilledButton.styleFrom(
           backgroundColor: colors.primary,
           foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(vertical: 14),
+          padding: const EdgeInsets.symmetric(vertical: 13),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
@@ -467,7 +528,7 @@ class _PrimaryMembershipButton extends StatelessWidget {
         onPressed: onTap,
         child: Text(
           label,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
               ),
@@ -495,7 +556,7 @@ class _SecondaryMembershipButton extends StatelessWidget {
         style: OutlinedButton.styleFrom(
           foregroundColor: colors.primary,
           side: BorderSide(color: colors.primary, width: 1.2),
-          padding: const EdgeInsets.symmetric(vertical: 14),
+          padding: const EdgeInsets.symmetric(vertical: 13),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
@@ -503,7 +564,7 @@ class _SecondaryMembershipButton extends StatelessWidget {
         onPressed: onTap,
         child: Text(
           label,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
                 color: colors.primary,
                 fontWeight: FontWeight.w700,
               ),
@@ -532,16 +593,14 @@ class _TokenRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: textTheme.headlineSmall?.copyWith(
-                fontSize: 18,
+              style: textTheme.bodyLarge?.copyWith(
                 fontWeight: FontWeight.w500,
               ),
             ),
           ),
           Text(
             value,
-            style: textTheme.headlineSmall?.copyWith(
-              fontSize: 18,
+            style: textTheme.bodyLarge?.copyWith(
               fontWeight: FontWeight.w700,
             ),
           ),

@@ -18,6 +18,39 @@ class AIRepository {
   final FoodProvider _foodProvider;
   final SupabaseClient _client;
 
+  Future<FoodScanResult> scanFoodFromImage({
+    required String imageUrl,
+  }) async {
+    try {
+      final response = await _client.functions.invoke(
+        AppConfig.atomAiFunctionName,
+        body: {
+          'type': 'food_scan',
+          'image_url': imageUrl,
+        },
+      );
+
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        final error = data['error'];
+        if (error is String && error.trim().isNotEmpty) {
+          throw Exception(error);
+        }
+
+        return FoodScanResult(
+          foodDetected: data['food_detected'] == true,
+          detectedFood: '${data['detected_food'] ?? ''}'.trim(),
+          estimatedAmount: '${data['estimated_amount'] ?? ''}'.trim(),
+          message: '${data['message'] ?? ''}'.trim(),
+        );
+      }
+
+      throw Exception('Atom AI returned an invalid food scan response.');
+    } catch (error) {
+      throw Exception('$error');
+    }
+  }
+
   Future<List<AnalysisModel>> fetchHistory({
     required String userId,
     required String profileId,
@@ -435,6 +468,20 @@ class AIRepository {
     }
     return error.message;
   }
+}
+
+class FoodScanResult {
+  const FoodScanResult({
+    required this.foodDetected,
+    required this.detectedFood,
+    required this.estimatedAmount,
+    required this.message,
+  });
+
+  final bool foodDetected;
+  final String detectedFood;
+  final String estimatedAmount;
+  final String message;
 }
 
 class _GeneratedInsight {

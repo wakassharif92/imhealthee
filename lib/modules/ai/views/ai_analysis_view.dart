@@ -18,6 +18,13 @@ class AIAnalysisView extends GetView<AIController> {
     String title,
     Future<AnalysisModel> Function() action,
   ) async {
+    final canUseAi = await controller.canUseAi(title);
+    if (!canUseAi) {
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
     await _showPendingAnalysisSheet(
       context: context,
       title: title,

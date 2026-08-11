@@ -95,8 +95,8 @@ class AppBottomNav extends StatelessWidget {
                           onTap: () => onTap(3),
                         ),
                         _NavItemData(
-                          icon: Icons.person_outline_rounded,
-                          label: 'Profile',
+                          icon: Icons.menu_rounded,
+                          label: 'Menu',
                           isSelected: currentIndex == 4,
                           useLightShellStyle: true,
                           onTap: () => onTap(4),

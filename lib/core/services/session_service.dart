@@ -23,6 +23,8 @@ class SessionService extends GetxService {
   final activeProfileId = RxnString();
   final activeProfileName = RxnString();
   final hasSeenWelcome = false.obs;
+  final hasGrantedAiConsent = false.obs;
+  bool hasShownOfferThisLaunch = false;
 
   bool get hasActiveProfile =>
       activeProfileId.value != null && activeProfileId.value!.isNotEmpty;
@@ -34,6 +36,7 @@ class SessionService extends GetxService {
     activeProfileId.value = _prefs.getString(_activeProfileIdKey);
     activeProfileName.value = _prefs.getString(_activeProfileNameKey);
     hasSeenWelcome.value = _prefs.getBool(_welcomeSeenKey) ?? false;
+    hasGrantedAiConsent.value = _loadAiConsent(userId.value);
   }
 
   Future<void> markWelcomeSeen() async {
@@ -44,12 +47,14 @@ class SessionService extends GetxService {
   Future<void> startSession({
     required String userId,
     required String accountName,
+    bool? hasAiConsent,
   }) async {
     isLoggedIn.value = true;
     this.userId.value = userId;
     this.accountName.value = accountName;
     activeProfileId.value = null;
     activeProfileName.value = null;
+    hasGrantedAiConsent.value = hasAiConsent ?? _loadAiConsent(userId);
 
     await _prefs.setBool(_loggedInKey, true);
     await _prefs.setString(_userIdKey, userId);
@@ -61,6 +66,14 @@ class SessionService extends GetxService {
   Future<void> updateAccountName(String value) async {
     accountName.value = value;
     await _prefs.setString(_accountNameKey, value);
+  }
+
+  Future<void> grantAiConsent() async {
+    if (userId.value.isEmpty) {
+      return;
+    }
+    hasGrantedAiConsent.value = true;
+    await _prefs.setBool(_aiConsentKey(userId.value), true);
   }
 
   Future<void> selectProfile({
@@ -96,10 +109,27 @@ class SessionService extends GetxService {
     accountName.value = '';
     activeProfileId.value = null;
     activeProfileName.value = null;
+    hasGrantedAiConsent.value = false;
+    hasShownOfferThisLaunch = false;
     await _prefs.remove(_loggedInKey);
     await _prefs.remove(_userIdKey);
     await _prefs.remove(_accountNameKey);
     await _prefs.remove(_activeProfileIdKey);
     await _prefs.remove(_activeProfileNameKey);
+  }
+
+  void markOfferShown() {
+    hasShownOfferThisLaunch = true;
+  }
+
+  bool _loadAiConsent(String currentUserId) {
+    if (currentUserId.isEmpty) {
+      return false;
+    }
+    return _prefs.getBool(_aiConsentKey(currentUserId)) ?? false;
+  }
+
+  String _aiConsentKey(String currentUserId) {
+    return 'ai_consent_v1_$currentUserId';
   }
 }

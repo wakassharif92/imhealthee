@@ -4,6 +4,7 @@ class AccountProfileModel {
     required this.name,
     required this.relationship,
     this.heightCm,
+    this.weightKg,
     this.heightDisplayUnit = 'cm',
     this.dateOfBirth,
     this.country,
@@ -15,6 +16,7 @@ class AccountProfileModel {
   final String name;
   final String relationship;
   final double? heightCm;
+  final double? weightKg;
   final String heightDisplayUnit;
   final DateTime? dateOfBirth;
   final String? country;
@@ -27,6 +29,7 @@ class AccountProfileModel {
       name: '${json['name']}',
       relationship: json['relationship'] as String? ?? 'Profile',
       heightCm: (json['heightCm'] as num?)?.toDouble(),
+      weightKg: ((json['weightKg'] ?? json['weight_kg']) as num?)?.toDouble(),
       heightDisplayUnit: json['heightDisplayUnit'] as String? ?? 'cm',
       dateOfBirth: json['dateOfBirth'] == null
           ? null
@@ -43,6 +46,7 @@ class AccountProfileModel {
       'name': name,
       'relationship': relationship,
       'heightCm': heightCm,
+      'weightKg': weightKg,
       'heightDisplayUnit': heightDisplayUnit,
       'dateOfBirth': dateOfBirth?.toIso8601String(),
       'country': country,
@@ -55,6 +59,7 @@ class AccountProfileModel {
     String? name,
     String? relationship,
     double? heightCm,
+    double? weightKg,
     String? heightDisplayUnit,
     DateTime? dateOfBirth,
     String? country,
@@ -66,6 +71,7 @@ class AccountProfileModel {
       name: name ?? this.name,
       relationship: relationship ?? this.relationship,
       heightCm: heightCm ?? this.heightCm,
+      weightKg: weightKg ?? this.weightKg,
       heightDisplayUnit: heightDisplayUnit ?? this.heightDisplayUnit,
       dateOfBirth: dateOfBirth ?? this.dateOfBirth,
       country: country ?? this.country,

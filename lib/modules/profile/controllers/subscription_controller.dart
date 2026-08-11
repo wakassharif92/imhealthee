@@ -6,6 +6,7 @@ import '../../../core/services/subscription_service.dart';
 import '../../../data/models/subscription_status_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/repositories/user_repository.dart';
+import '../../../routes/app_routes.dart';
 
 class SubscriptionController extends GetxController {
   final _subscriptionService = Get.find<SubscriptionService>();
@@ -19,10 +20,20 @@ class SubscriptionController extends GetxController {
   final status = Rxn<SubscriptionStatusModel>();
   final currentUser = Rxn<UserModel>();
   final selectedPlan = SubscriptionPlan.monthly.obs;
+  final storeProductsStatus = Rxn<StoreProductsStatus>();
+  Worker? _statusWorker;
 
   @override
   void onInit() {
     super.onInit();
+    _statusWorker = ever<SubscriptionStatusModel?>(
+      _subscriptionService.currentStatus,
+      (value) {
+        if (value != null) {
+          status.value = value;
+        }
+      },
+    );
     loadState();
   }
 
@@ -30,6 +41,8 @@ class SubscriptionController extends GetxController {
     isLoading.value = true;
     try {
       status.value = await _subscriptionService.loadStatus();
+      storeProductsStatus.value =
+          await _subscriptionService.loadStoreProductsStatus();
       if (_session.userId.value.isNotEmpty) {
         currentUser.value =
             await _userRepository.getCurrentUser(_session.userId.value);
@@ -56,15 +69,37 @@ class SubscriptionController extends GetxController {
   }
 
   Future<void> _buy(SubscriptionPlan plan) async {
+    final storeStatus = storeProductsStatus.value;
+    if (storeStatus != null) {
+      final canBuy = plan == SubscriptionPlan.yearly
+          ? storeStatus.canPurchaseYearly
+          : storeStatus.canPurchaseMonthly;
+      if (!canBuy) {
+        Get.snackbar(
+          'Membership',
+          storeStatus.errorMessage ??
+              'This membership is not available from the App Store right now.',
+        );
+        return;
+      }
+    }
+
     isPurchasing.value = true;
     try {
       status.value = await _subscriptionService.buyPlan(plan);
+      storeProductsStatus.value =
+          await _subscriptionService.loadStoreProductsStatus();
       Get.snackbar(
         'Membership active',
         plan == SubscriptionPlan.monthly
             ? 'Premium Monthly is now active.'
             : 'Premium Yearly is now active.',
       );
+      Get.offAllNamed(AppRoutes.foodLog);
+    } on PurchaseCancelledException {
+      // Closing the App Store sheet is a normal user action, not an error.
+    } catch (error) {
+      Get.snackbar('Membership', '$error');
     } finally {
       isPurchasing.value = false;
     }
@@ -75,6 +110,8 @@ class SubscriptionController extends GetxController {
     try {
       final restored = await _subscriptionService.restorePurchases();
       status.value = restored;
+      storeProductsStatus.value =
+          await _subscriptionService.loadStoreProductsStatus();
       if (restored.isPremium) {
         Get.snackbar(
           'Purchases restored',
@@ -86,6 +123,8 @@ class SubscriptionController extends GetxController {
           'No active premium membership was found to restore.',
         );
       }
+    } catch (error) {
+      Get.snackbar('Restore purchases', '$error');
     } finally {
       isRestoring.value = false;
     }
@@ -101,16 +140,16 @@ class SubscriptionController extends GetxController {
       AlertDialog(
         title: const Text('Cancel membership?'),
         content: Text(
-          'Your premium access will stay active until ${formatDate(current.renewalDate)}.',
+          'You will be taken to the App Store subscription settings. Any cancellation will still stay active until ${formatDate(current.renewalDate)}.',
         ),
         actions: [
           TextButton(
             onPressed: () => Get.back<bool>(result: false),
-            child: const Text('Keep plan'),
+            child: const Text('Not now'),
           ),
           FilledButton(
             onPressed: () => Get.back<bool>(result: true),
-            child: const Text('Cancel'),
+            child: const Text('Open App Store'),
           ),
         ],
       ),
@@ -124,9 +163,11 @@ class SubscriptionController extends GetxController {
     try {
       status.value = await _subscriptionService.cancelMembership();
       Get.snackbar(
-        'Membership updated',
-        'Your membership will end on ${formatDate(status.value!.renewalDate)}.',
+        'Manage membership',
+        'Use the App Store page to cancel or manage your subscription. Renewal changes will sync back automatically.',
       );
+    } catch (error) {
+      Get.snackbar('Membership', '$error');
     } finally {
       isCancelling.value = false;
     }
@@ -166,5 +207,21 @@ class SubscriptionController extends GetxController {
     return selectedPlan.value == SubscriptionPlan.yearly
         ? 'Continue with Pro Yearly'
         : 'Continue with Pro Monthly';
+  }
+
+  bool canBuySelectedPlan() {
+    final storeStatus = storeProductsStatus.value;
+    if (storeStatus == null) {
+      return false;
+    }
+    return selectedPlan.value == SubscriptionPlan.yearly
+        ? storeStatus.canPurchaseYearly
+        : storeStatus.canPurchaseMonthly;
+  }
+
+  @override
+  void onClose() {
+    _statusWorker?.dispose();
+    super.onClose();
   }
 }
