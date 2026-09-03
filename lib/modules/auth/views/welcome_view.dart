@@ -19,13 +19,63 @@ class WelcomeView extends GetView<WelcomeController> {
             'Track meals, notice patterns, and start shaping a routine that feels easier to maintain.',
       ),
       _WelcomeSlideData(
-        titlePrefix: 'See your',
-        highlight: 'progress',
-        titleSuffix: ' clearly',
+        icon: Icons.restaurant_menu_rounded,
+        titlePrefix: "Let's make your",
+        highlight: 'food habits',
+        titleSuffix: ' healthier',
         body:
-            'Follow food, steps, and small wins in one place so your habits feel visible and motivating.',
+            'Log meals in seconds — snap a photo or type what you ate and AI estimates calories and macros for you.',
       ),
       _WelcomeSlideData(
+        icon: Icons.calendar_month_outlined,
+        titlePrefix: 'Plan your',
+        highlight: 'daily',
+        titleSuffix: ' meals',
+        body:
+            'Build a weekly meal plan, follow it day by day, and see how closely you stuck to it over time.',
+      ),
+      _WelcomeSlideData(
+        icon: Icons.event_repeat_rounded,
+        titlePrefix: 'Shape your',
+        highlight: 'daily',
+        titleSuffix: ' routine',
+        body:
+            'Set your work hours, sleep and wake times, and the personal habits you care about, then check them off as you go.',
+      ),
+      _WelcomeSlideData(
+        icon: Icons.health_and_safety_outlined,
+        titlePrefix: 'Your personal',
+        highlight: 'Health',
+        titleSuffix: ' Hub',
+        body:
+            'Keep medicines, dose reminders, vitals, and doctor visits organized in one place.',
+      ),
+      _WelcomeSlideData(
+        icon: Icons.directions_walk_rounded,
+        titlePrefix: "Let's make you",
+        highlight: 'more',
+        titleSuffix: ' active',
+        body:
+            'Sync your steps from your phone and watch your activity trends build up week over week.',
+      ),
+      _WelcomeSlideData(
+        icon: Icons.favorite_border_rounded,
+        titlePrefix: 'Check your',
+        highlight: 'inner',
+        titleSuffix: ' weather',
+        body:
+            'Log how you feel and get warm, practical support from AI whenever you need it.',
+      ),
+      _WelcomeSlideData(
+        icon: Icons.auto_awesome_rounded,
+        titlePrefix: 'Let AI',
+        highlight: 'analyze your',
+        titleSuffix: ' habits',
+        body:
+            'Get daily insights, week-over-week comparisons, and personalized suggestions powered by AI.',
+      ),
+      _WelcomeSlideData(
+        icon: Icons.diversity_3_outlined,
         titlePrefix: 'Support every',
         highlight: 'profile',
         titleSuffix: ' you care about',
@@ -33,6 +83,7 @@ class WelcomeView extends GetView<WelcomeController> {
             'Stay connected with family members, compare routines, and share the right report with a nutritionist.',
       ),
     ];
+    controller.totalPages = pages.length;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -42,13 +93,39 @@ class WelcomeView extends GetView<WelcomeController> {
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
             child: Column(
               children: [
+                Obx(
+                  () => Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Visibility(
+                        visible: !controller.isLastPage,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: TextButton(
+                          onPressed: controller.skip,
+                          child: Text(
+                            'Skip',
+                            style: TextStyle(
+                              color: colors.onSurface.withValues(alpha: 0.7),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 Expanded(
                   child: PageView.builder(
                     controller: controller.pageController,
                     itemCount: pages.length,
                     onPageChanged: controller.onPageChanged,
                     itemBuilder: (context, index) {
-                      return const _WelcomeLogoSlide();
+                      final icon = pages[index].icon;
+                      return icon == null
+                          ? const _WelcomeLogoSlide()
+                          : _WelcomeFeatureSlide(icon: icon);
                     },
                   ),
                 ),
@@ -220,14 +297,67 @@ class _WelcomeVisual extends StatelessWidget {
   }
 }
 
+class _WelcomeFeatureSlide extends StatelessWidget {
+  const _WelcomeFeatureSlide({required this.icon});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 24),
+        child: Container(
+          width: 200,
+          height: 200,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: colors.primary.withValues(alpha: 0.12),
+            border: Border.all(
+              color: colors.primary.withValues(alpha: 0.22),
+              width: 1.5,
+            ),
+          ),
+          child: Center(
+            child: Container(
+              width: 128,
+              height: 128,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: colors.primary,
+                boxShadow: [
+                  BoxShadow(
+                    color: colors.primary.withValues(alpha: 0.28),
+                    blurRadius: 28,
+                    offset: const Offset(0, 14),
+                  ),
+                ],
+              ),
+              child: Icon(
+                icon,
+                color: colors.onPrimary,
+                size: 58,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _WelcomeSlideData {
   const _WelcomeSlideData({
+    this.icon,
     required this.titlePrefix,
     required this.highlight,
     required this.titleSuffix,
     required this.body,
   });
 
+  final IconData? icon;
   final String titlePrefix;
   final String highlight;
   final String titleSuffix;

@@ -9,28 +9,100 @@ import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
-import '../../../core/utils/date_utils.dart';
+import '../../../core/services/developer_gallery_service.dart';
 import '../../../core/services/session_service.dart';
+import '../../../core/services/theme_service.dart';
+import '../../../core/utils/date_utils.dart';
+import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/country_picker_field.dart';
 import '../../../data/providers/social_provider.dart';
 import '../../../data/models/account_profile_model.dart';
 import '../../../data/models/food_entry_model.dart';
+import '../../../data/models/health_hub_models.dart';
+import '../../../data/models/meal_plan_model.dart';
+import '../../../data/models/nutrition_targets_model.dart';
+import '../../../data/models/nutrition_totals_model.dart';
+import '../../../data/models/routine_plan_model.dart';
 import '../../../data/models/step_entry_model.dart';
 import '../../../data/repositories/food_repository.dart';
+import '../../../data/repositories/health_hub_repository.dart';
+import '../../../data/repositories/meal_plan_repository.dart';
+import '../../../data/repositories/routine_plan_repository.dart';
 import '../../../data/repositories/step_repository.dart';
-import '../../../core/services/theme_service.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/repositories/user_repository.dart';
 import '../../../routes/app_routes.dart';
 import '../views/subscription_view.dart';
 import 'subscription_controller.dart';
 
+enum ReportSection { food, steps, medicines, vitals, mealPlan, routinePlan }
+
+extension ReportSectionLabel on ReportSection {
+  String get label {
+    switch (this) {
+      case ReportSection.food:
+        return 'Meals & drinks';
+      case ReportSection.steps:
+        return 'Steps';
+      case ReportSection.medicines:
+        return 'Medicines';
+      case ReportSection.vitals:
+        return 'Vitals';
+      case ReportSection.mealPlan:
+        return 'Meal plan';
+      case ReportSection.routinePlan:
+        return 'Routine plan';
+    }
+  }
+
+  String get description {
+    switch (this) {
+      case ReportSection.food:
+        return 'Food/drink logs and daily calorie, protein, carb, and fat macros.';
+      case ReportSection.steps:
+        return 'Daily step counts.';
+      case ReportSection.medicines:
+        return 'Medicine list and daily intake (taken/missed) by day.';
+      case ReportSection.vitals:
+        return 'Vitals readings (glucose, blood pressure, etc.) by day.';
+      case ReportSection.mealPlan:
+        return 'The meal plan currently set up and its follow-through.';
+      case ReportSection.routinePlan:
+        return 'The routine plan currently set up and its follow-through.';
+    }
+  }
+}
+
+/// Raw, not-date-scoped data for one profile, fetched once right after
+/// profile selection — used both to decide which sections have any data at
+/// all, and (after date-filtering) as the report content itself.
+class _ProfileRawData {
+  const _ProfileRawData({
+    required this.foodEntries,
+    required this.stepEntries,
+    required this.healthHub,
+    required this.mealPlans,
+    required this.routinePlans,
+  });
+
+  final List<FoodEntryModel> foodEntries;
+  final List<StepEntryModel> stepEntries;
+  final HealthHubBundle healthHub;
+  final List<MealPlanModel> mealPlans;
+  final List<RoutinePlanModel> routinePlans;
+}
+
 class ProfileController extends GetxController {
   final _repository = Get.find<UserRepository>();
   final _foodRepository = Get.find<FoodRepository>();
   final _stepRepository = Get.find<StepRepository>();
+  final _healthHubRepository = Get.find<HealthHubRepository>();
+  final _mealPlanRepository = Get.find<MealPlanRepository>();
+  final _routinePlanRepository = Get.find<RoutinePlanRepository>();
   final _socialProvider = Get.find<SocialProvider>();
   final _session = Get.find<SessionService>();
   final themeService = Get.find<ThemeService>();
+  final developerGalleryService = Get.find<DeveloperGalleryService>();
   final _supabase = Supabase.instance.client;
 
   final Rxn<UserModel> user = Rxn<UserModel>();
@@ -40,6 +112,7 @@ class ProfileController extends GetxController {
   final isUpdatingName = false.obs;
   final isUpdatingDetails = false.obs;
   final isDeletingAccount = false.obs;
+  final isLoggingOut = false.obs;
   final editNameController = TextEditingController();
   final detailsNameController = TextEditingController();
   final detailsCountryController = TextEditingController();
@@ -90,6 +163,10 @@ class ProfileController extends GetxController {
 
   void toggleTheme(bool value) {
     themeService.toggleTheme(value);
+  }
+
+  Future<void> toggleDeveloperGallery(bool value) async {
+    await developerGalleryService.setEnabled(value);
   }
 
   void switchProfile() {
@@ -359,29 +436,51 @@ class ProfileController extends GetxController {
   }
 
   Future<void> confirmLogout() async {
-    final shouldLogout = await Get.dialog<bool>(
+    if (isLoggingOut.value) {
+      return;
+    }
+
+    await Get.dialog<void>(
       AlertDialog(
         title: const Text('Log out?'),
         content: const Text('Do you want to log out of your account?'),
         actions: [
-          TextButton(
-            onPressed: () => Get.back<bool>(result: false),
-            child: const Text('Cancel'),
+          Obx(
+            () => TextButton(
+              onPressed: isLoggingOut.value ? null : () => Get.back<void>(),
+              child: const SizedBox(
+                width: 52,
+                child: Center(child: Text('Cancel')),
+              ),
+            ),
           ),
-          FilledButton(
-            onPressed: () => Get.back<bool>(result: true),
-            child: const Text('Log out'),
+          Obx(
+            () => FilledButton(
+              onPressed: isLoggingOut.value
+                  ? null
+                  : () async {
+                      isLoggingOut.value = true;
+                      try {
+                        await _session.logout();
+                        Get.offAllNamed(AppRoutes.login);
+                      } finally {
+                        isLoggingOut.value = false;
+                      }
+                    },
+              child: SizedBox(
+                width: 58,
+                height: 22,
+                child: Center(
+                  child: isLoggingOut.value
+                      ? const ButtonLoadingIndicator()
+                      : const Text('Log out'),
+                ),
+              ),
+            ),
           ),
         ],
       ),
     );
-
-    if (shouldLogout != true) {
-      return;
-    }
-
-    await _session.logout();
-    Get.offAllNamed(AppRoutes.login);
   }
 
   Future<void> confirmDeleteAccount() async {
@@ -526,6 +625,104 @@ class ProfileController extends GetxController {
     if (selectedProfileIds == null || selectedProfileIds.isEmpty) {
       return;
     }
+    if (!context.mounted) {
+      return;
+    }
+
+    final selectedProfiles = currentUser.profiles
+        .where((profile) => selectedProfileIds.contains(profile.id))
+        .toList();
+    final userId = _session.userId.value;
+
+    // Fetched once up front (none of these calls are date-scoped) — used
+    // both to decide which sections actually have any data at all (so we
+    // never offer, or produce, an empty section) and, after the date range
+    // is chosen below, as the report content itself.
+    Get.dialog(
+      const Center(child: CircularProgressIndicator()),
+      barrierDismissible: false,
+    );
+    final profileData = <String, _ProfileRawData>{};
+    try {
+      for (final profile in selectedProfiles) {
+        final results = await Future.wait<dynamic>([
+          _foodRepository.getFoodLogs(userId: userId, profileId: profile.id),
+          _stepRepository.getStoredStepLogs(
+            userId: userId,
+            profileId: profile.id,
+          ),
+          _healthHubRepository.fetchAll(userId: userId, profileId: profile.id),
+          _mealPlanRepository.getMealPlans(
+            userId: userId,
+            profileId: profile.id,
+          ),
+          _routinePlanRepository.getRoutinePlans(
+            userId: userId,
+            profileId: profile.id,
+          ),
+        ]);
+        profileData[profile.id] = _ProfileRawData(
+          foodEntries: results[0] as List<FoodEntryModel>,
+          stepEntries: results[1] as List<StepEntryModel>,
+          healthHub: results[2] as HealthHubBundle,
+          mealPlans: results[3] as List<MealPlanModel>,
+          routinePlans: results[4] as List<RoutinePlanModel>,
+        );
+      }
+    } catch (error) {
+      if (Get.isDialogOpen ?? false) {
+        Get.back<void>();
+      }
+      Get.snackbar('Share profile', 'Failed to load profile data: $error');
+      return;
+    }
+    if (Get.isDialogOpen ?? false) {
+      Get.back<void>();
+    }
+
+    final availableSections = <ReportSection>{};
+    for (final data in profileData.values) {
+      if (data.foodEntries.isNotEmpty) {
+        availableSections.add(ReportSection.food);
+      }
+      if (data.stepEntries.isNotEmpty) {
+        availableSections.add(ReportSection.steps);
+      }
+      if (data.healthHub.medicines.isNotEmpty) {
+        availableSections.add(ReportSection.medicines);
+      }
+      if (data.healthHub.vitals.isNotEmpty) {
+        availableSections.add(ReportSection.vitals);
+      }
+      if (data.mealPlans.isNotEmpty) {
+        availableSections.add(ReportSection.mealPlan);
+      }
+      if (data.routinePlans.any((plan) => plan.isActive)) {
+        availableSections.add(ReportSection.routinePlan);
+      }
+    }
+
+    if (availableSections.isEmpty) {
+      Get.snackbar(
+        'Share profile',
+        'No data found yet for the selected profile(s).',
+      );
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
+
+    final selectedSections = await _showSectionPickerBottomSheet(
+      context,
+      availableSections,
+    );
+    if (selectedSections == null || selectedSections.isEmpty) {
+      return;
+    }
+    if (!context.mounted) {
+      return;
+    }
 
     final range = await _showDateRangeBottomSheet(context);
     if (range == null) {
@@ -533,10 +730,109 @@ class ProfileController extends GetxController {
     }
 
     await _exportProfilesPdf(
-      profileIds: selectedProfileIds,
+      profiles: selectedProfiles,
+      profileData: profileData,
+      sections: selectedSections,
       from: range.start,
       to: range.end,
       shareOrigin: shareOrigin,
+    );
+  }
+
+  Future<Set<ReportSection>?> _showSectionPickerBottomSheet(
+    BuildContext context,
+    Set<ReportSection> availableSections,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    // Ordered list so the sheet renders in a sensible, consistent order
+    // rather than Set iteration order.
+    final orderedSections = ReportSection.values
+        .where((section) => availableSections.contains(section))
+        .toList();
+
+    return showModalBottomSheet<Set<ReportSection>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: colors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        var selected = <ReportSection>{...orderedSections};
+        return StatefulBuilder(
+          builder: (context, setState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                20 + MediaQuery.of(context).padding.bottom,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'What should the report include?',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Only sections with logged data are shown here.',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  ...orderedSections.map(
+                    (section) => CheckboxListTile(
+                      value: selected.contains(section),
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(section.label),
+                      subtitle: Text(section.description),
+                      onChanged: (checked) {
+                        setState(() {
+                          if (checked ?? false) {
+                            selected.add(section);
+                          } else {
+                            selected.remove(section);
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.of(sheetContext).pop(),
+                          child: const Text('Cancel'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: () {
+                            if (selected.isEmpty) {
+                              Get.snackbar(
+                                'Share profile',
+                                'Select at least one section.',
+                              );
+                              return;
+                            }
+                            Navigator.of(sheetContext).pop(selected);
+                          },
+                          child: const Text('Next'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -563,7 +859,12 @@ class ProfileController extends GetxController {
         return StatefulBuilder(
           builder: (context, setState) {
             return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                20 + MediaQuery.of(context).padding.bottom,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -680,7 +981,12 @@ class ProfileController extends GetxController {
         return StatefulBuilder(
           builder: (context, setState) {
             return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                20 + MediaQuery.of(context).padding.bottom,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -750,7 +1056,9 @@ class ProfileController extends GetxController {
   }
 
   Future<void> _exportProfilesPdf({
-    required Set<String> profileIds,
+    required List<AccountProfileModel> profiles,
+    required Map<String, _ProfileRawData> profileData,
+    required Set<ReportSection> sections,
     required DateTime from,
     required DateTime to,
     required Rect shareOrigin,
@@ -776,33 +1084,85 @@ class ProfileController extends GetxController {
     );
 
     try {
-      final selectedProfiles = currentUser.profiles
-          .where((profile) => profileIds.contains(profile.id))
-          .toList();
-
       final bundles = <_ProfileExportBundle>[];
-      for (final profile in selectedProfiles) {
-        final foodEntries = await _foodRepository.getFoodLogs(
-          userId: userId,
-          profileId: profile.id,
-        );
-        final foodInRange = foodEntries
-            .where((entry) => _isWithinRange(entry.createdAt, from, to))
-            .toList()
-          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      for (final profile in profiles) {
+        final raw = profileData[profile.id];
+        if (raw == null) continue;
 
-        final stepEntries = await _stepRepository.getStepLogsInRange(
-          userId: userId,
-          profileId: profile.id,
-          from: from,
-          to: to,
-        );
+        final foodInRange = sections.contains(ReportSection.food)
+            ? (raw.foodEntries
+                .where((entry) => _isWithinRange(entry.createdAt, from, to))
+                .toList()
+              ..sort((a, b) => b.createdAt.compareTo(a.createdAt)))
+            : const <FoodEntryModel>[];
+
+        final stepsInRange = sections.contains(ReportSection.steps)
+            ? (raw.stepEntries
+                .where((entry) => _isWithinRange(entry.date, from, to))
+                .toList()
+              ..sort((a, b) => b.date.compareTo(a.date)))
+            : const <StepEntryModel>[];
+
+        var medicines = const <MedicineReminderModel>[];
+        var vitalsInRange = const <VitalReadingModel>[];
+        var medicineIntakeLogs = const <MedicineIntakeLogModel>[];
+        if (sections.contains(ReportSection.medicines)) {
+          medicines = raw.healthHub.medicines;
+          if (medicines.isNotEmpty) {
+            medicineIntakeLogs = await _healthHubRepository.getIntakeLogs(
+              userId: userId,
+              profileId: profile.id,
+              start: from,
+              end: to,
+            );
+          }
+        }
+        if (sections.contains(ReportSection.vitals)) {
+          vitalsInRange = raw.healthHub.vitals
+              .where((vital) => _isWithinRange(vital.loggedAt, from, to))
+              .toList();
+        }
+
+        var mealPlans = const <MealPlanModel>[];
+        var mealPlanLogs = const <MealPlanItemLogModel>[];
+        if (sections.contains(ReportSection.mealPlan) &&
+            raw.mealPlans.isNotEmpty) {
+          mealPlans = raw.mealPlans;
+          mealPlanLogs = await _mealPlanRepository.getItemLogs(
+            userId: userId,
+            profileId: profile.id,
+            start: from,
+            end: to,
+          );
+        }
+
+        var routinePlans = const <RoutinePlanModel>[];
+        var routinePlanLogs = const <RoutineItemLogModel>[];
+        if (sections.contains(ReportSection.routinePlan)) {
+          routinePlans =
+              raw.routinePlans.where((plan) => plan.isActive).toList();
+          if (routinePlans.isNotEmpty) {
+            routinePlanLogs = await _routinePlanRepository.getItemLogs(
+              userId: userId,
+              profileId: profile.id,
+              start: from,
+              end: to,
+            );
+          }
+        }
 
         bundles.add(
           _ProfileExportBundle(
             profile: profile,
             foodEntries: foodInRange,
-            stepEntries: stepEntries,
+            stepEntries: stepsInRange,
+            medicines: medicines,
+            vitals: vitalsInRange,
+            medicineIntakeLogs: medicineIntakeLogs,
+            mealPlans: mealPlans,
+            mealPlanLogs: mealPlanLogs,
+            routinePlans: routinePlans,
+            routinePlanLogs: routinePlanLogs,
           ),
         );
       }
@@ -859,7 +1219,7 @@ class ProfileController extends GetxController {
             pw.Container(
               padding: const pw.EdgeInsets.all(16),
               decoration: pw.BoxDecoration(
-                color: PdfColor.fromInt(0xFF1F2937),
+                color: const PdfColor.fromInt(0xFF1F2937),
                 borderRadius: pw.BorderRadius.circular(12),
               ),
               child: pw.Column(
@@ -909,8 +1269,9 @@ class ProfileController extends GetxController {
             pw.Container(
               padding: const pw.EdgeInsets.all(14),
               decoration: pw.BoxDecoration(
-                color: PdfColor.fromInt(0xFFF8FAF5),
-                border: pw.Border.all(color: PdfColor.fromInt(0xFFD6DDC7)),
+                color: const PdfColor.fromInt(0xFFF8FAF5),
+                border:
+                    pw.Border.all(color: const PdfColor.fromInt(0xFFD6DDC7)),
                 borderRadius: pw.BorderRadius.circular(10),
               ),
               child: pw.Column(
@@ -996,6 +1357,23 @@ class ProfileController extends GetxController {
             final avgSteps = bundle.stepEntries.isEmpty
                 ? 0
                 : totalSteps ~/ bundle.stepEntries.length;
+            final mealEntries =
+                bundle.foodEntries.where((entry) => !entry.isDrink).toList();
+            final drinkEntries =
+                bundle.foodEntries.where((entry) => entry.isDrink).toList();
+            final nutritionTotals =
+                NutritionTotalsEstimator.fromEntries(bundle.foodEntries);
+            final targets =
+                NutritionTargetsCalculator.forProfile(bundle.profile);
+            final reportDays = _daysInclusive(from, to);
+            final waterMl = drinkEntries.fold<int>(
+              0,
+              (sum, entry) => entry.drinkTags.contains('hydration')
+                  ? sum + (entry.drinkAmountMl ?? 0)
+                  : sum,
+            );
+            final drinkTotals = _drinkPdfSummaries(drinkEntries);
+            final dailyGroups = _groupFoodEntriesByDay(bundle.foodEntries);
 
             widgets.addAll([
               pw.Container(
@@ -1004,7 +1382,7 @@ class ProfileController extends GetxController {
                   vertical: 10,
                 ),
                 decoration: pw.BoxDecoration(
-                  color: PdfColor.fromInt(0xFFF3F4F6),
+                  color: const PdfColor.fromInt(0xFFF3F4F6),
                   borderRadius: pw.BorderRadius.circular(8),
                 ),
                 child: pw.Row(
@@ -1018,41 +1396,215 @@ class ProfileController extends GetxController {
                       ),
                     ),
                     pw.Text(
-                      '${bundle.foodEntries.length} food logs | ${bundle.stepEntries.length} step days',
+                      '${mealEntries.length} meals | ${drinkEntries.length} drinks | ${bundle.stepEntries.length} step days',
                       style: const pw.TextStyle(fontSize: 10),
                     ),
                   ],
                 ),
               ),
               pw.SizedBox(height: 10),
-              pw.Row(
-                children: [
-                  _summaryTile('Total Steps', '$totalSteps'),
-                  pw.SizedBox(width: 8),
-                  _summaryTile('Avg/Day', '$avgSteps'),
-                  pw.SizedBox(width: 8),
-                  _summaryTile('Food Entries', '${bundle.foodEntries.length}'),
-                ],
-              ),
-              pw.SizedBox(height: 12),
-              pw.Text(
-                'Step Logs',
-                style: pw.TextStyle(
-                  fontWeight: pw.FontWeight.bold,
-                  fontSize: 12,
+              if (bundle.stepEntries.isNotEmpty) ...[
+                pw.Row(
+                  children: [
+                    _summaryTile('Total Steps', '$totalSteps'),
+                    pw.SizedBox(width: 8),
+                    _summaryTile('Avg/Day', '$avgSteps'),
+                    pw.SizedBox(width: 8),
+                    _summaryTile('Meals', '${mealEntries.length}'),
+                  ],
                 ),
-              ),
-              pw.SizedBox(height: 6),
+                pw.SizedBox(height: 8),
+              ],
+              if (bundle.foodEntries.isNotEmpty) ...[
+                pw.Row(
+                  children: [
+                    _summaryTile(
+                      'Calories',
+                      _targetPdfLabel(
+                        actual: nutritionTotals.caloriesKcal,
+                        target: targets?.caloriesKcal,
+                        multiplier: reportDays,
+                        unit: 'kcal',
+                      ),
+                    ),
+                    pw.SizedBox(width: 8),
+                    _summaryTile(
+                      'Protein',
+                      _targetPdfLabel(
+                        actual: nutritionTotals.proteinGrams,
+                        target: targets?.proteinGrams,
+                        multiplier: reportDays,
+                        unit: 'g',
+                      ),
+                    ),
+                    pw.SizedBox(width: 8),
+                    _summaryTile(
+                      'Carbs',
+                      _targetPdfLabel(
+                        actual: nutritionTotals.carbsGrams,
+                        target: targets?.carbsGrams,
+                        multiplier: reportDays,
+                        unit: 'g',
+                      ),
+                    ),
+                  ],
+                ),
+                pw.SizedBox(height: 8),
+                pw.Row(
+                  children: [
+                    _summaryTile(
+                      'Fat',
+                      _targetPdfLabel(
+                        actual: nutritionTotals.fatGrams,
+                        target: targets?.fatGrams,
+                        multiplier: reportDays,
+                        unit: 'g',
+                      ),
+                    ),
+                    pw.SizedBox(width: 8),
+                    _summaryTile(
+                      'Water',
+                      _targetPdfLabel(
+                        actual: waterMl,
+                        target: targets?.waterMl,
+                        multiplier: reportDays,
+                        unit: 'ml',
+                        amount: true,
+                      ),
+                    ),
+                    pw.SizedBox(width: 8),
+                    _summaryTile('Drinks', '${drinkEntries.length}'),
+                  ],
+                ),
+                pw.SizedBox(height: 12),
+              ],
             ]);
 
-            if (bundle.stepEntries.isEmpty) {
-              widgets.add(
+            if (dailyGroups.isNotEmpty) {
+              widgets.addAll([
                 pw.Text(
-                  'No step logs in selected period.',
-                  style: const pw.TextStyle(fontSize: 10),
+                  'Daily Nutrition Summary',
+                  style: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+                pw.SizedBox(height: 6),
+              ]);
+              widgets.add(
+                pw.TableHelper.fromTextArray(
+                  headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                  cellStyle: const pw.TextStyle(fontSize: 8),
+                  headerDecoration: const pw.BoxDecoration(
+                    color: PdfColors.grey200,
+                  ),
+                  headers: const [
+                    'Date',
+                    'Meals',
+                    'Drinks',
+                    'Calories A/R',
+                    'Protein A/R',
+                    'Carbs A/R',
+                    'Fat A/R',
+                    'Water A/R',
+                  ],
+                  data: dailyGroups.entries.map((item) {
+                    final totals =
+                        NutritionTotalsEstimator.fromEntries(item.value);
+                    final dayDrinks =
+                        item.value.where((entry) => entry.isDrink).toList();
+                    final dayWater = dayDrinks.fold<int>(
+                      0,
+                      (sum, entry) => entry.drinkTags.contains('hydration')
+                          ? sum + (entry.drinkAmountMl ?? 0)
+                          : sum,
+                    );
+                    return [
+                      AppDateUtils.shortDate(item.key),
+                      totals.mealCount.toString(),
+                      totals.drinkCount.toString(),
+                      _targetPdfLabel(
+                        actual: totals.caloriesKcal,
+                        target: targets?.caloriesKcal,
+                        multiplier: 1,
+                        unit: 'kcal',
+                      ),
+                      _targetPdfLabel(
+                        actual: totals.proteinGrams,
+                        target: targets?.proteinGrams,
+                        multiplier: 1,
+                        unit: 'g',
+                      ),
+                      _targetPdfLabel(
+                        actual: totals.carbsGrams,
+                        target: targets?.carbsGrams,
+                        multiplier: 1,
+                        unit: 'g',
+                      ),
+                      _targetPdfLabel(
+                        actual: totals.fatGrams,
+                        target: targets?.fatGrams,
+                        multiplier: 1,
+                        unit: 'g',
+                      ),
+                      _targetPdfLabel(
+                        actual: dayWater,
+                        target: targets?.waterMl,
+                        multiplier: 1,
+                        unit: 'ml',
+                        amount: true,
+                      ),
+                    ];
+                  }).toList(),
                 ),
               );
-            } else {
+            }
+
+            if (drinkTotals.isNotEmpty) {
+              widgets.addAll([
+                pw.SizedBox(height: 12),
+                pw.Text(
+                  'Drink Intake Breakdown',
+                  style: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+                pw.SizedBox(height: 6),
+              ]);
+              widgets.add(
+                pw.TableHelper.fromTextArray(
+                  headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                  cellStyle: const pw.TextStyle(fontSize: 9),
+                  headerDecoration: const pw.BoxDecoration(
+                    color: PdfColors.grey200,
+                  ),
+                  headers: const ['Drink', 'Total intake', 'Logs'],
+                  data: drinkTotals
+                      .map(
+                        (item) => [
+                          item.name,
+                          _amountLabel(item.amountMl),
+                          item.count.toString(),
+                        ],
+                      )
+                      .toList(),
+                ),
+              );
+            }
+
+            if (bundle.stepEntries.isNotEmpty) {
+              widgets.addAll([
+                pw.SizedBox(height: 12),
+                pw.Text(
+                  'Step Logs',
+                  style: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+                pw.SizedBox(height: 6),
+              ]);
               widgets.add(
                 pw.TableHelper.fromTextArray(
                   headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
@@ -1074,33 +1626,30 @@ class ProfileController extends GetxController {
               );
             }
 
-            widgets.addAll([
-              pw.SizedBox(height: 12),
-              pw.Text(
-                'Food Logs In Selected Dates',
-                style: pw.TextStyle(
-                  fontWeight: pw.FontWeight.bold,
-                  fontSize: 12,
-                ),
-              ),
-              pw.SizedBox(height: 6),
-            ]);
-
-            if (bundle.foodEntries.isEmpty) {
-              widgets.add(
+            if (bundle.foodEntries.isNotEmpty) {
+              widgets.addAll([
+                pw.SizedBox(height: 12),
                 pw.Text(
-                  'No food logs in selected period.',
-                  style: const pw.TextStyle(fontSize: 10),
+                  'Meal And Drink Logs In Selected Dates',
+                  style: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 12,
+                  ),
                 ),
-              );
-            } else {
+                pw.SizedBox(height: 6),
+              ]);
               widgets.add(
                 pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: bundle.foodEntries.map((entry) {
-                    final text = (entry.text ?? '').trim();
-                    final description =
-                        text.isEmpty ? 'Photo food entry' : text;
+                    final entryTotals =
+                        NutritionTotalsEstimator.fromEntries([entry]);
+                    final text = entry.displayText;
+                    final description = text.isEmpty
+                        ? entry.isDrink
+                            ? 'Drink entry'
+                            : 'Photo food entry'
+                        : text;
                     final hasImage =
                         entry.imageUrl != null && entry.imageUrl!.isNotEmpty;
                     return pw.Container(
@@ -1130,9 +1679,24 @@ class ProfileController extends GetxController {
                                     ),
                                     pw.SizedBox(height: 4),
                                     pw.Text(
-                                      'Meal time: ${AppDateUtils.foodLogPeriodLabel(entry.createdAt)}',
+                                      '${entry.isDrink ? 'Drink' : 'Meal'} time: ${AppDateUtils.foodLogPeriodLabel(entry.createdAt)}',
                                       style: const pw.TextStyle(fontSize: 9),
                                     ),
+                                    pw.SizedBox(height: 3),
+                                    pw.Text(
+                                      'Nutrition estimate: ${entryTotals.caloriesKcal} kcal | Protein ${entryTotals.proteinGrams} g | Carbs ${entryTotals.carbsGrams} g | Fat ${entryTotals.fatGrams} g',
+                                      style: const pw.TextStyle(fontSize: 9),
+                                    ),
+                                    if (entry.isDrink)
+                                      pw.Padding(
+                                        padding:
+                                            const pw.EdgeInsets.only(top: 3),
+                                        child: pw.Text(
+                                          'Drink detail: ${entry.drinkName ?? 'Drink'} | Amount ${entry.amountLabel.isEmpty ? 'Not provided' : entry.amountLabel}${entry.drinkTags.isEmpty ? '' : ' | Tags ${entry.drinkTags.join(', ')}'}',
+                                          style:
+                                              const pw.TextStyle(fontSize: 9),
+                                        ),
+                                      ),
                                     if (hasImage)
                                       pw.Padding(
                                         padding:
@@ -1153,11 +1717,11 @@ class ProfileController extends GetxController {
                               ),
                             ],
                           ),
-                          if ((entry.text ?? '').trim().isNotEmpty && hasImage)
+                          if (entry.displayText.isNotEmpty && hasImage)
                             pw.Padding(
                               padding: const pw.EdgeInsets.only(top: 6),
                               child: pw.Text(
-                                'Description: ${(entry.text ?? '').trim()}',
+                                'Description: ${entry.displayText}',
                                 style: const pw.TextStyle(fontSize: 9),
                               ),
                             ),
@@ -1167,6 +1731,215 @@ class ProfileController extends GetxController {
                   }).toList(),
                 ),
               );
+            }
+
+            if (bundle.vitals.isNotEmpty || bundle.medicineIntakeLogs.isNotEmpty) {
+              widgets.addAll([
+                pw.SizedBox(height: 12),
+                pw.Text(
+                  'Health Hub',
+                  style: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+                pw.SizedBox(height: 6),
+              ]);
+
+              if (bundle.vitals.isNotEmpty) {
+                final sortedVitals = bundle.vitals.toList()
+                  ..sort((a, b) => b.loggedAt.compareTo(a.loggedAt));
+                widgets.addAll([
+                  pw.Text(
+                    'Vitals',
+                    style: pw.TextStyle(
+                      fontWeight: pw.FontWeight.bold,
+                      fontSize: 10,
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.TableHelper.fromTextArray(
+                    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                    cellStyle: const pw.TextStyle(fontSize: 9),
+                    headerDecoration: const pw.BoxDecoration(
+                      color: PdfColors.grey200,
+                    ),
+                    headers: const ['Date', 'Type', 'Reading', 'Notes'],
+                    data: sortedVitals
+                        .map(
+                          (vital) => [
+                            _formatDateTime(vital.loggedAt),
+                            vital.type,
+                            vital.secondValue.trim().isEmpty
+                                ? vital.value
+                                : '${vital.value}/${vital.secondValue}',
+                            vital.notes.trim().isEmpty ? '-' : vital.notes,
+                          ],
+                        )
+                        .toList(),
+                  ),
+                  pw.SizedBox(height: 10),
+                ]);
+              }
+
+              if (bundle.medicineIntakeLogs.isNotEmpty) {
+                final medicinesById = {
+                  for (final medicine in bundle.medicines)
+                    medicine.id: medicine,
+                };
+                final sortedLogs = bundle.medicineIntakeLogs.toList()
+                  ..sort((a, b) => b.logDate.compareTo(a.logDate));
+                widgets.addAll([
+                  pw.Text(
+                    'Medicine intake',
+                    style: pw.TextStyle(
+                      fontWeight: pw.FontWeight.bold,
+                      fontSize: 10,
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.TableHelper.fromTextArray(
+                    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                    cellStyle: const pw.TextStyle(fontSize: 9),
+                    headerDecoration: const pw.BoxDecoration(
+                      color: PdfColors.grey200,
+                    ),
+                    headers: const ['Date', 'Medicine', 'Dose', 'Status'],
+                    data: sortedLogs.map((log) {
+                      final medicine = medicinesById[log.medicineId];
+                      MedicineDoseModel? dose;
+                      if (medicine != null) {
+                        for (final candidate in medicine.doses) {
+                          if (candidate.id == log.doseId) {
+                            dose = candidate;
+                            break;
+                          }
+                        }
+                      }
+                      return [
+                        AppDateUtils.shortDate(log.logDate),
+                        medicine?.name ?? 'Medicine',
+                        dose?.label ?? '-',
+                        log.status,
+                      ];
+                    }).toList(),
+                  ),
+                ]);
+              }
+            }
+
+            if (bundle.mealPlans.isNotEmpty) {
+              widgets.addAll([
+                pw.SizedBox(height: 12),
+                pw.Text(
+                  'Meal Plan',
+                  style: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+                pw.SizedBox(height: 6),
+              ]);
+              for (final plan in bundle.mealPlans) {
+                final planLogs = bundle.mealPlanLogs
+                    .where((log) => log.planId == plan.id)
+                    .toList();
+                final followed =
+                    planLogs.where((log) => log.isFollowed).length;
+                widgets.addAll([
+                  pw.Text(
+                    plan.purpose.trim().isEmpty
+                        ? plan.title
+                        : '${plan.title} (${plan.purpose})',
+                    style: pw.TextStyle(
+                      fontWeight: pw.FontWeight.bold,
+                      fontSize: 10,
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.Text(
+                    'Followed in selected period: $followed / '
+                    '${planLogs.length}',
+                    style: const pw.TextStyle(fontSize: 9),
+                  ),
+                  pw.SizedBox(height: 6),
+                  pw.TableHelper.fromTextArray(
+                    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                    cellStyle: const pw.TextStyle(fontSize: 9),
+                    headerDecoration: const pw.BoxDecoration(
+                      color: PdfColors.grey200,
+                    ),
+                    headers: const ['Time', 'Meal', 'Description'],
+                    data: plan.items
+                        .map(
+                          (item) => [
+                            '${item.hour.toString().padLeft(2, '0')}:'
+                                '${item.minute.toString().padLeft(2, '0')}',
+                            item.mealType,
+                            item.description,
+                          ],
+                        )
+                        .toList(),
+                  ),
+                  pw.SizedBox(height: 10),
+                ]);
+              }
+            }
+
+            if (bundle.routinePlans.isNotEmpty) {
+              widgets.addAll([
+                pw.SizedBox(height: 12),
+                pw.Text(
+                  'Routine Plan',
+                  style: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+                pw.SizedBox(height: 6),
+              ]);
+              for (final plan in bundle.routinePlans) {
+                final planLogs = bundle.routinePlanLogs
+                    .where((log) => log.planId == plan.id)
+                    .toList();
+                final done = planLogs.where((log) => log.status == 'done').length;
+                widgets.addAll([
+                  pw.Text(
+                    '${plan.title} (${plan.mode})',
+                    style: pw.TextStyle(
+                      fontWeight: pw.FontWeight.bold,
+                      fontSize: 10,
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.Text(
+                    'Done in selected period: $done / ${planLogs.length}',
+                    style: const pw.TextStyle(fontSize: 9),
+                  ),
+                  pw.SizedBox(height: 6),
+                  pw.TableHelper.fromTextArray(
+                    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                    cellStyle: const pw.TextStyle(fontSize: 9),
+                    headerDecoration: const pw.BoxDecoration(
+                      color: PdfColors.grey200,
+                    ),
+                    headers: const ['Time', 'Activity', 'Title'],
+                    data: plan.items
+                        .map(
+                          (item) => [
+                            '${item.hour.toString().padLeft(2, '0')}:'
+                                '${item.minute.toString().padLeft(2, '0')} - '
+                                '${item.endHour.toString().padLeft(2, '0')}:'
+                                '${item.endMinute.toString().padLeft(2, '0')}',
+                            item.activityType,
+                            item.title,
+                          ],
+                        )
+                        .toList(),
+                  ),
+                  pw.SizedBox(height: 10),
+                ]);
+              }
             }
 
             widgets.add(pw.SizedBox(height: 16));
@@ -1286,6 +2059,77 @@ class ProfileController extends GetxController {
     );
   }
 
+  static List<_DrinkPdfSummary> _drinkPdfSummaries(
+    List<FoodEntryModel> entries,
+  ) {
+    final summaries = <String, _DrinkPdfSummary>{};
+    for (final entry in entries) {
+      final rawName = (entry.drinkName ?? entry.text ?? 'Drink').trim();
+      final name = rawName.isEmpty ? 'Drink' : rawName;
+      final existing = summaries[name];
+      summaries[name] = _DrinkPdfSummary(
+        name: name,
+        amountMl: (existing?.amountMl ?? 0) + (entry.drinkAmountMl ?? 0),
+        count: (existing?.count ?? 0) + 1,
+      );
+    }
+    final sorted = summaries.values.toList()
+      ..sort((a, b) => b.amountMl.compareTo(a.amountMl));
+    return sorted;
+  }
+
+  static Map<DateTime, List<FoodEntryModel>> _groupFoodEntriesByDay(
+    List<FoodEntryModel> entries,
+  ) {
+    final groups = <DateTime, List<FoodEntryModel>>{};
+    for (final entry in entries) {
+      final key = DateTime(
+        entry.createdAt.year,
+        entry.createdAt.month,
+        entry.createdAt.day,
+      );
+      groups.putIfAbsent(key, () => <FoodEntryModel>[]).add(entry);
+    }
+    final sortedKeys = groups.keys.toList()..sort((a, b) => b.compareTo(a));
+    return {
+      for (final key in sortedKeys) key: groups[key]!,
+    };
+  }
+
+  static String _amountLabel(int amountMl) {
+    if (amountMl >= 1000) {
+      return '${(amountMl / 1000).toStringAsFixed(amountMl % 1000 == 0 ? 0 : 1)} L';
+    }
+    return '$amountMl ml';
+  }
+
+  static int _daysInclusive(DateTime from, DateTime to) {
+    final start = DateTime(from.year, from.month, from.day);
+    final end = DateTime(to.year, to.month, to.day);
+    return end.difference(start).inDays + 1;
+  }
+
+  static String _targetPdfLabel({
+    required int actual,
+    required int? target,
+    required int multiplier,
+    required String unit,
+    bool amount = false,
+  }) {
+    if (amount) {
+      if (target == null) {
+        return _amountLabel(actual);
+      }
+      final required = target * multiplier;
+      return '${_amountLabel(actual)} / ${_amountLabel(required)}';
+    }
+    if (target == null) {
+      return '$actual $unit';
+    }
+    final required = target * multiplier;
+    return '$actual / $required $unit';
+  }
+
   @override
   void onClose() {
     editNameController.dispose();
@@ -1387,8 +2231,8 @@ class _ProfilePersonalDetailsView extends GetView<ProfileController> {
                     controller.selectedHeightUnit.value == 'cm' ? 100 : 38,
                 onChanged: (value) =>
                     controller.selectedHeightValue.value = value,
-                ),
               ),
+            ),
             const SizedBox(height: 14),
             Obx(
               () => Text(
@@ -1450,13 +2294,8 @@ class _ProfilePersonalDetailsView extends GetView<ProfileController> {
               ),
             ),
             const SizedBox(height: 16),
-            TextField(
+            CountryPickerField(
               controller: controller.detailsCountryController,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Country',
-                prefixIcon: Icon(Icons.public),
-              ),
             ),
             const SizedBox(height: 16),
             Text(
@@ -1570,9 +2409,35 @@ class _ProfileExportBundle {
     required this.profile,
     required this.foodEntries,
     required this.stepEntries,
+    this.medicines = const [],
+    this.vitals = const [],
+    this.medicineIntakeLogs = const [],
+    this.mealPlans = const [],
+    this.mealPlanLogs = const [],
+    this.routinePlans = const [],
+    this.routinePlanLogs = const [],
   });
 
   final AccountProfileModel profile;
   final List<FoodEntryModel> foodEntries;
   final List<StepEntryModel> stepEntries;
+  final List<MedicineReminderModel> medicines;
+  final List<VitalReadingModel> vitals;
+  final List<MedicineIntakeLogModel> medicineIntakeLogs;
+  final List<MealPlanModel> mealPlans;
+  final List<MealPlanItemLogModel> mealPlanLogs;
+  final List<RoutinePlanModel> routinePlans;
+  final List<RoutineItemLogModel> routinePlanLogs;
+}
+
+class _DrinkPdfSummary {
+  const _DrinkPdfSummary({
+    required this.name,
+    required this.amountMl,
+    required this.count,
+  });
+
+  final String name;
+  final int amountMl;
+  final int count;
 }

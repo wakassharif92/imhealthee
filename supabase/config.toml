@@ -1,2 +1,5 @@
 [functions.apple-iap-webhook]
 verify_jwt = false
+
+[functions.google-play-webhook]
+verify_jwt = false

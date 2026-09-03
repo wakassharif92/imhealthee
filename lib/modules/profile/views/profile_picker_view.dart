@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_gradient_background.dart';
 import '../../../core/widgets/app_loader.dart';
 import '../controllers/profile_picker_controller.dart';
@@ -63,8 +64,20 @@ class ProfilePickerView extends GetView<ProfilePickerController> {
                 ),
                 const SizedBox(height: 12),
                 TextButton(
-                  onPressed: controller.confirmLogout,
-                  child: const Text('Log out'),
+                  onPressed: controller.isLoggingOut.value
+                      ? null
+                      : controller.confirmLogout,
+                  child: SizedBox(
+                    width: 58,
+                    height: 22,
+                    child: Center(
+                      child: controller.isLoggingOut.value
+                          ? const ButtonLoadingIndicator(
+                              color: Color(0xFF3D5308),
+                            )
+                          : const Text('Log out'),
+                    ),
+                  ),
                 ),
               ],
             );

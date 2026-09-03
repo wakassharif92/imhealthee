@@ -13,6 +13,7 @@ type SyncBody = {
   app_account_token?: string;
   product_id?: string;
   purchase_id?: string | null;
+  store?: string | null;
   status?: string | null;
   transaction_date?: string | null;
   verification_data?: Record<string, unknown> | null;
@@ -54,11 +55,7 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "user_id and product_id are required." }, 400);
     }
 
-    const plan = effectiveProductId === "imh_1m"
-      ? "monthly"
-      : effectiveProductId === "imh_12m"
-      ? "yearly"
-      : "free";
+    const plan = planFromProductId(effectiveProductId);
 
     const purchaseDate =
       toIsoDate(localVerification?.purchaseDate) ??
@@ -87,7 +84,8 @@ Deno.serve(async (request) => {
       original_transaction_id: localVerification?.originalTransactionId ?? null,
       latest_transaction_id:
         localVerification?.transactionId ?? body.purchase_id ?? null,
-      environment: `${localVerification?.environment ?? "app_store"}`.toLowerCase(),
+      environment: `${localVerification?.environment ?? body.store ?? "app_store"}`
+        .toLowerCase(),
       raw_payload: body.verification_data ?? null,
       updated_at: nowIso,
     };
@@ -119,6 +117,23 @@ Deno.serve(async (request) => {
     );
   }
 });
+
+function planFromProductId(productId: string): "free" | "monthly" | "yearly" {
+  switch (productId) {
+    case "imh_monthly_offer":
+    case "imh_monthly_original":
+    case "imh_family_monthly":
+    case "imh_1m":
+      return "monthly";
+    case "imh_annual_offer":
+    case "imh_annual_original":
+    case "imh_family_annual":
+    case "imh_12m":
+      return "yearly";
+    default:
+      return "free";
+  }
+}
 
 function parseLocalVerification(
   verificationData?: Record<string, unknown> | null,

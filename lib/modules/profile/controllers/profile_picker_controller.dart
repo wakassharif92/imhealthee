@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/services/developer_gallery_service.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/services/subscription_service.dart';
+import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/country_picker_field.dart';
 import '../../../data/models/account_profile_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/providers/social_provider.dart';
@@ -14,9 +17,11 @@ class ProfilePickerController extends GetxController {
   final _repository = Get.find<UserRepository>();
   final _socialProvider = Get.find<SocialProvider>();
   final _subscriptionService = Get.find<SubscriptionService>();
+  final _developerGallery = Get.find<DeveloperGalleryService>();
 
   final Rxn<UserModel> user = Rxn<UserModel>();
   final isLoading = false.obs;
+  final isLoggingOut = false.obs;
   final isUpdatingProfileDetails = false.obs;
   final addNameController = TextEditingController();
   final relationshipController = TextEditingController(text: 'Child');
@@ -38,6 +43,7 @@ class ProfilePickerController extends GetxController {
   List<AccountProfileModel> get profiles => user.value?.profiles ?? const [];
 
   Future<void> loadProfiles() async {
+    if (_developerGallery.isPreviewing.value) return;
     if (_session.userId.value.isEmpty) return;
     isLoading.value = true;
     user.value = await _repository.getCurrentUser(_session.userId.value);
@@ -64,29 +70,51 @@ class ProfilePickerController extends GetxController {
   }
 
   Future<void> confirmLogout() async {
-    final shouldLogout = await Get.dialog<bool>(
+    if (isLoggingOut.value) {
+      return;
+    }
+
+    await Get.dialog<void>(
       AlertDialog(
         title: const Text('Log out?'),
         content: const Text('Do you want to log out of your account?'),
         actions: [
-          TextButton(
-            onPressed: () => Get.back<bool>(result: false),
-            child: const Text('Cancel'),
+          Obx(
+            () => TextButton(
+              onPressed: isLoggingOut.value ? null : () => Get.back<void>(),
+              child: const SizedBox(
+                width: 52,
+                child: Center(child: Text('Cancel')),
+              ),
+            ),
           ),
-          FilledButton(
-            onPressed: () => Get.back<bool>(result: true),
-            child: const Text('Log out'),
+          Obx(
+            () => FilledButton(
+              onPressed: isLoggingOut.value
+                  ? null
+                  : () async {
+                      isLoggingOut.value = true;
+                      try {
+                        await _session.logout();
+                        Get.offAllNamed(AppRoutes.login);
+                      } finally {
+                        isLoggingOut.value = false;
+                      }
+                    },
+              child: SizedBox(
+                width: 58,
+                height: 22,
+                child: Center(
+                  child: isLoggingOut.value
+                      ? const ButtonLoadingIndicator()
+                      : const Text('Log out'),
+                ),
+              ),
+            ),
           ),
         ],
       ),
     );
-
-    if (shouldLogout != true) {
-      return;
-    }
-
-    await _session.logout();
-    Get.offAllNamed(AppRoutes.login);
   }
 
   void _seedProfileDetails(AccountProfileModel profile) {
@@ -136,8 +164,8 @@ class ProfilePickerController extends GetxController {
 
   Future<void> pickDateOfBirth() async {
     final now = DateTime.now();
-    final initialDate =
-        selectedDateOfBirth.value ?? DateTime(now.year - 20, now.month, now.day);
+    final initialDate = selectedDateOfBirth.value ??
+        DateTime(now.year - 20, now.month, now.day);
     final picked = await showDatePicker(
       context: Get.context!,
       initialDate: initialDate,
@@ -351,9 +379,8 @@ class _SelectionPill extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
-              color: isSelected
-                  ? const Color(0xFF3D5308)
-                  : colors.outlineVariant,
+              color:
+                  isSelected ? const Color(0xFF3D5308) : colors.outlineVariant,
             ),
           ),
           alignment: Alignment.center,
@@ -507,14 +534,7 @@ class _RequiredProfileDetailsView extends GetView<ProfilePickerController> {
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: controller.countryController,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Country',
-                  prefixIcon: Icon(Icons.public),
-                ),
-              ),
+              CountryPickerField(controller: controller.countryController),
               const SizedBox(height: 16),
               Text(
                 'Gender',

@@ -12,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/services/session_service.dart';
+import '../../../core/utils/uuid_utils.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/providers/social_provider.dart';
 import '../../../data/repositories/user_repository.dart';
@@ -259,7 +260,18 @@ class AuthController extends GetxController {
 
     final existingUser = await _userRepository.findUserByEmail(email);
     if (existingUser != null) {
-      return existingUser;
+      if (UuidUtils.isUuid(existingUser.id)) {
+        return existingUser;
+      }
+      await _migrateLegacyTextTableData(
+        oldUserId: existingUser.id,
+        newUserId: authUser.id,
+      );
+      return _userRepository.upsertUser(
+        existingUser.copyWith(
+          id: authUser.id,
+        ),
+      );
     }
 
     final remoteDirectoryUser =
@@ -286,6 +298,7 @@ class AuthController extends GetxController {
                     : email.split('@').first;
 
     return _userRepository.createUser(
+      id: authUser.id,
       accountName: accountName,
       email: email,
       hasChosenName: false,
@@ -308,6 +321,25 @@ class AuthController extends GetxController {
       await _socialProvider.upsertAppUser(user);
     } catch (_) {
       // Social directory sync should not block login.
+    }
+  }
+
+  Future<void> _migrateLegacyTextTableData({
+    required String oldUserId,
+    required String newUserId,
+  }) async {
+    if (oldUserId.trim().isEmpty || oldUserId == newUserId) {
+      return;
+    }
+    const tables = ['food_logs', 'step_logs', 'ai_insights'];
+    for (final table in tables) {
+      try {
+        await _supabase
+            .from(table)
+            .update({'user_id': newUserId}).eq('user_id', oldUserId);
+      } catch (_) {
+        // Migration should not block login. Modules can still load fresh data.
+      }
     }
   }
 

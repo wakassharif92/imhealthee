@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/utils/uuid_utils.dart';
 import '../models/account_profile_model.dart';
 import '../models/user_model.dart';
 
@@ -109,6 +110,8 @@ class UserProvider {
   }
 
   Future<UserModel> createUser({
+    String? id,
+    String? profileId,
     required String accountName,
     required String email,
     bool hasChosenName = true,
@@ -116,7 +119,7 @@ class UserProvider {
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 160));
     final user = UserModel(
-      id: 'user-${DateTime.now().millisecondsSinceEpoch}',
+      id: id ?? UuidUtils.v4(),
       name: accountName,
       email: email.trim(),
       isPublic: false,
@@ -124,7 +127,7 @@ class UserProvider {
       hasCompletedOnboarding: hasCompletedOnboarding,
       profiles: [
         AccountProfileModel(
-          id: 'profile-${DateTime.now().millisecondsSinceEpoch}',
+          id: profileId ?? UuidUtils.v4(),
           name: accountName.trim(),
           relationship: 'Self',
           hasCompletedDetails: hasCompletedOnboarding,
@@ -164,7 +167,7 @@ class UserProvider {
       final profiles = [
         ...user.profiles,
         AccountProfileModel(
-          id: 'profile-${DateTime.now().millisecondsSinceEpoch}',
+          id: UuidUtils.v4(),
           name: name.trim(),
           relationship: relationship.trim().isEmpty ? 'Profile' : relationship,
           hasCompletedDetails: false,
@@ -331,6 +334,35 @@ class UserProvider {
         hasChosenName: true,
         hasCompletedOnboarding: true,
       );
+    }).toList();
+
+    await _persistUsers(updatedUsers);
+    return updatedUsers.firstWhere((user) => user.id == userId);
+  }
+
+  Future<UserModel> updateNutritionTargetPreferences({
+    required String userId,
+    required String profileId,
+    required NutritionGoal nutritionGoal,
+    required ActivityLevel activityLevel,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final updatedUsers = _users.map((user) {
+      if (user.id != userId) {
+        return user;
+      }
+
+      final updatedProfiles = user.profiles.map((profile) {
+        if (profile.id != profileId) {
+          return profile;
+        }
+        return profile.copyWith(
+          nutritionGoal: nutritionGoal,
+          activityLevel: activityLevel,
+        );
+      }).toList();
+
+      return user.copyWith(profiles: updatedProfiles);
     }).toList();
 
     await _persistUsers(updatedUsers);

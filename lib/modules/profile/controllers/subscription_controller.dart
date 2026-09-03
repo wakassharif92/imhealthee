@@ -23,6 +23,12 @@ class SubscriptionController extends GetxController {
   final storeProductsStatus = Rxn<StoreProductsStatus>();
   Worker? _statusWorker;
 
+  String get storeName {
+    if (GetPlatform.isIOS) return 'App Store';
+    if (GetPlatform.isAndroid) return 'Google Play';
+    return 'store';
+  }
+
   @override
   void onInit() {
     super.onInit();
@@ -78,7 +84,7 @@ class SubscriptionController extends GetxController {
         Get.snackbar(
           'Membership',
           storeStatus.errorMessage ??
-              'This membership is not available from the App Store right now.',
+              'This membership is not available from $storeName right now.',
         );
         return;
       }
@@ -92,12 +98,12 @@ class SubscriptionController extends GetxController {
       Get.snackbar(
         'Membership active',
         plan == SubscriptionPlan.monthly
-            ? 'Premium Monthly is now active.'
-            : 'Premium Yearly is now active.',
+            ? 'Family Monthly is now active.'
+            : 'Family Annual is now active.',
       );
       Get.offAllNamed(AppRoutes.foodLog);
     } on PurchaseCancelledException {
-      // Closing the App Store sheet is a normal user action, not an error.
+      // Closing the store purchase sheet is a normal user action, not an error.
     } catch (error) {
       Get.snackbar('Membership', '$error');
     } finally {
@@ -140,7 +146,7 @@ class SubscriptionController extends GetxController {
       AlertDialog(
         title: const Text('Cancel membership?'),
         content: Text(
-          'You will be taken to the App Store subscription settings. Any cancellation will still stay active until ${formatDate(current.renewalDate)}.',
+          'You will be taken to the $storeName subscription settings. Any cancellation will still stay active until ${formatDate(current.renewalDate)}.',
         ),
         actions: [
           TextButton(
@@ -149,7 +155,7 @@ class SubscriptionController extends GetxController {
           ),
           FilledButton(
             onPressed: () => Get.back<bool>(result: true),
-            child: const Text('Open App Store'),
+            child: Text('Open $storeName'),
           ),
         ],
       ),
@@ -164,7 +170,7 @@ class SubscriptionController extends GetxController {
       status.value = await _subscriptionService.cancelMembership();
       Get.snackbar(
         'Manage membership',
-        'Use the App Store page to cancel or manage your subscription. Renewal changes will sync back automatically.',
+        'Use the $storeName page to cancel or manage your subscription. Renewal changes will sync back automatically.',
       );
     } catch (error) {
       Get.snackbar('Membership', '$error');
@@ -200,13 +206,40 @@ class SubscriptionController extends GetxController {
     if (current.profileLimit == null) {
       return '$totalProfiles profiles · unlimited allowed';
     }
-    return '$totalProfiles of ${current.profileLimit} profile used';
+    return '$totalProfiles of ${current.profileLimit} profiles used';
   }
 
   String planButtonLabel() {
     return selectedPlan.value == SubscriptionPlan.yearly
-        ? 'Continue with Pro Yearly'
-        : 'Continue with Pro Monthly';
+        ? 'Continue with Family Annual'
+        : 'Continue with Family Monthly';
+  }
+
+  /// Null while the real price is still loading from the store — callers
+  /// should show a skeleton placeholder rather than a guessed value.
+  String? planPriceLabel(SubscriptionPlan plan) {
+    final storeStatus = storeProductsStatus.value;
+    if (plan == SubscriptionPlan.monthly) {
+      return storeStatus?.monthlyPrice;
+    }
+    if (plan == SubscriptionPlan.yearly) {
+      return storeStatus?.yearlyPrice;
+    }
+    return 'PKR 0';
+  }
+
+  /// Live, store-fetched full price for the crossed-out reference display
+  /// while a promotional offer is active. Null while loading or once the
+  /// offer is off (nothing to cross out then).
+  String? originalPriceLabel(SubscriptionPlan plan) {
+    final storeStatus = storeProductsStatus.value;
+    if (plan == SubscriptionPlan.monthly) {
+      return storeStatus?.monthlyOriginalPrice;
+    }
+    if (plan == SubscriptionPlan.yearly) {
+      return storeStatus?.yearlyOriginalPrice;
+    }
+    return null;
   }
 
   bool canBuySelectedPlan() {

@@ -12,4 +12,16 @@ class AppConstants {
   static const analysisWeekly = 'weekly';
   static const analysisMonthly = 'monthly';
   static const analysisYearly = 'yearly';
+  static const analysisMealPlanCheck = 'meal_plan_check';
+}
+
+/// Weighted AI credit costs, shared by every feature that consumes the
+/// unified subscription credit pool. Light = cheap text-only calls, standard
+/// = heavier text calls, heavy = vision/image calls.
+class AiCreditCost {
+  const AiCreditCost._();
+
+  static const light = 1;
+  static const standard = 2;
+  static const heavy = 3;
 }

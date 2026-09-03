@@ -1,23 +1,35 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/services/subscription_service.dart';
 import '../../../core/widgets/ai_consent_dialog.dart';
 import '../../../core/widgets/app_bottom_nav.dart';
 import '../../../core/widgets/app_gradient_background.dart';
+import '../../../core/widgets/in_app_webview_view.dart';
 import '../../../data/providers/social_provider.dart';
 import '../../../data/repositories/user_repository.dart';
 import '../../../routes/app_routes.dart';
+import '../../emotions/views/emotions_hub_view.dart';
+import '../../food_log/controllers/food_controller.dart';
 import '../../food_log/views/add_food_view.dart';
 import '../../food_log/views/food_log_view.dart';
+import '../../health_hub/views/health_hub_view.dart';
+import '../../meal_plan/views/meal_plan_view.dart';
 
 import '../../profile/views/profile_view.dart';
 import '../../profile/views/offer_modal_view.dart';
 import '../../profile/controllers/subscription_controller.dart';
+import '../../profile/views/subscription_view.dart';
+import '../../routine_plan/views/routine_plan_view.dart';
 import '../../social/views/shared_feed_view.dart';
 import '../../steps/views/steps_view.dart';
 import '../controllers/app_shell_controller.dart';
+import 'more_stats_sheets.dart';
 
 class AppShellView extends StatefulWidget {
   const AppShellView({
@@ -37,6 +49,7 @@ class _AppShellViewState extends State<AppShellView> {
   late final SubscriptionService _subscriptionService;
   late final UserRepository _userRepository;
   late final SocialProvider _socialProvider;
+  final _isMoreMenuOpen = false.obs;
 
   @override
   void initState() {
@@ -162,15 +175,61 @@ class _AppShellViewState extends State<AppShellView> {
       bottomNavigationBar: Obx(
         () => AppBottomNav(
           currentIndex: controller.navIndexForPage(controller.pageIndex.value),
-          onTap: controller.goToNavIndex,
-          onAddTap: () => showModalBottomSheet<void>(
+          isMoreOpen: _isMoreMenuOpen.value,
+          onTap: (index) {
+            if (index == 4) {
+              _openMoreMenu();
+              return;
+            }
+            controller.goToNavIndex(index);
+          },
+          onAddTap: _openAddSheet,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAddSheet() async {
+    // Guard against leftover state from an edit sheet that was dismissed
+    // via swipe/backdrop rather than its save/cancel button.
+    await Get.find<FoodController>().cancelEdit();
+    if (!mounted) {
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => AddLogTypeSheet(
+        onFoodTap: () async {
+          Navigator.of(sheetContext).pop();
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          if (!mounted) {
+            return;
+          }
+          await showModalBottomSheet<void>(
             context: context,
             isScrollControlled: true,
             useSafeArea: true,
             backgroundColor: Colors.transparent,
             builder: (_) => const AddFoodSheet(),
-          ),
-        ),
+          );
+        },
+        onDrinkTap: () async {
+          Navigator.of(sheetContext).pop();
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          if (!mounted) {
+            return;
+          }
+          await showModalBottomSheet<void>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            backgroundColor: Colors.transparent,
+            builder: (_) => const AddDrinkSheet(),
+          );
+        },
       ),
     );
   }
@@ -188,6 +247,103 @@ class _AppShellViewState extends State<AppShellView> {
       return;
     }
     Get.toNamed(AppRoutes.ai);
+  }
+
+  Future<void> _openMoreMenu() async {
+    _isMoreMenuOpen.value = true;
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'More menu',
+      barrierColor: Colors.black.withValues(alpha: 0.16),
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (dialogContext, animation, secondaryAnimation) {
+        return _MoreGlassDrawer(
+          onWaterLogTap: () async {
+            Navigator.of(dialogContext).pop();
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+            if (!mounted) {
+              return;
+            }
+            await showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              useSafeArea: true,
+              backgroundColor: Colors.transparent,
+              builder: (_) => const WaterLogStatsSheet(),
+            );
+          },
+          onStatisticsTap: () async {
+            Navigator.of(dialogContext).pop();
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+            if (!mounted) {
+              return;
+            }
+            await showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              useSafeArea: true,
+              backgroundColor: Colors.transparent,
+              builder: (_) => const NutritionStatsSheet(),
+            );
+          },
+          onPillReminderTap: () {
+            Navigator.of(dialogContext).pop();
+            Get.to(() => const HealthHubView());
+          },
+          onMealPlanTap: () {
+            Navigator.of(dialogContext).pop();
+            Get.to(() => const MealPlanView());
+          },
+          onRoutinePlanTap: () {
+            Navigator.of(dialogContext).pop();
+            Get.to(() => const RoutinePlanView());
+          },
+          onEmotionsHubTap: () {
+            Navigator.of(dialogContext).pop();
+            Get.to(() => const EmotionsHubView());
+          },
+          onMembershipTap: () {
+            Navigator.of(dialogContext).pop();
+            Get.find<SubscriptionController>().loadState();
+            Get.to(() => const SubscriptionView());
+          },
+          onSettingsTap: () {
+            Navigator.of(dialogContext).pop();
+            controller.goToRoute(AppRoutes.profile);
+          },
+          onSupportTap: () async {
+            Navigator.of(dialogContext).pop();
+            await _openSupportLink();
+          },
+        );
+      },
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.18, 0),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    ).whenComplete(() {
+      _isMoreMenuOpen.value = false;
+    });
+  }
+
+  Future<void> _openSupportLink() async {
+    final email = Supabase.instance.client.auth.currentUser?.email ?? '';
+    final url = AppConfig.supportUrlFor(email);
+    Get.to(() => InAppWebViewView(url: url, title: 'Support'));
   }
 
   Future<void> _grantAiConsent() async {
@@ -209,5 +365,220 @@ class _AppShellViewState extends State<AppShellView> {
     } catch (_) {
       // Local consent should still unblock the user even if remote sync is delayed.
     }
+  }
+}
+
+class _MoreGlassDrawer extends StatelessWidget {
+  const _MoreGlassDrawer({
+    required this.onWaterLogTap,
+    required this.onStatisticsTap,
+    required this.onPillReminderTap,
+    required this.onMealPlanTap,
+    required this.onRoutinePlanTap,
+    required this.onEmotionsHubTap,
+    required this.onMembershipTap,
+    required this.onSettingsTap,
+    required this.onSupportTap,
+  });
+
+  final VoidCallback onWaterLogTap;
+  final VoidCallback onStatisticsTap;
+  final VoidCallback onPillReminderTap;
+  final VoidCallback onMealPlanTap;
+  final VoidCallback onRoutinePlanTap;
+  final VoidCallback onEmotionsHubTap;
+  final VoidCallback onMembershipTap;
+  final VoidCallback onSettingsTap;
+  final VoidCallback onSupportTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final width = MediaQuery.of(context).size.width;
+    final drawerWidth = (width * 0.62).clamp(248.0, 340.0).toDouble();
+
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(0, 14, 14, 96),
+          child: SizedBox(
+            width: drawerWidth,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(32),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : Colors.white.withValues(alpha: 0.66),
+                    borderRadius: BorderRadius.circular(32),
+                    border: Border.all(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.24)
+                          : colors.primary.withValues(alpha: 0.18),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black
+                            .withValues(alpha: isDark ? 0.28 : 0.12),
+                        blurRadius: 32,
+                        offset: const Offset(0, 18),
+                      ),
+                    ],
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    color: colors.primary,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.keyboard_arrow_up_rounded,
+                                    color: colors.onPrimary,
+                                    size: 28,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    'More',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 18),
+                            _MoreMenuItem(
+                              icon: Icons.water_drop_outlined,
+                              label: 'Water Log',
+                              onTap: onWaterLogTap,
+                            ),
+                            _MoreMenuItem(
+                              icon: Icons.health_and_safety_outlined,
+                              label: 'Health Hub',
+                              onTap: onPillReminderTap,
+                            ),
+                            _MoreMenuItem(
+                              icon: Icons.calendar_month_outlined,
+                              label: 'Meal Plan',
+                              onTap: onMealPlanTap,
+                            ),
+                            _MoreMenuItem(
+                              icon: Icons.event_repeat_rounded,
+                              label: 'Routine Plan',
+                              onTap: onRoutinePlanTap,
+                            ),
+                            _MoreMenuItem(
+                              icon: Icons.favorite_border_rounded,
+                              label: 'Emotions Hub',
+                              onTap: onEmotionsHubTap,
+                            ),
+                            _MoreMenuItem(
+                              icon: Icons.query_stats_rounded,
+                              label: 'Statistics',
+                              onTap: onStatisticsTap,
+                            ),
+                            _MoreMenuItem(
+                              icon: Icons.workspace_premium_outlined,
+                              label: 'Memberships',
+                              onTap: onMembershipTap,
+                            ),
+                            const SizedBox(height: 8),
+                            Divider(color: colors.outlineVariant),
+                            const SizedBox(height: 8),
+                            _MoreMenuItem(
+                              icon: Icons.settings_outlined,
+                              label: 'Settings',
+                              onTap: onSettingsTap,
+                            ),
+                            _MoreMenuItem(
+                              icon: Icons.support_agent_outlined,
+                              label: 'Support',
+                              onTap: onSupportTap,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MoreMenuItem extends StatelessWidget {
+  const _MoreMenuItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: colors.surface.withValues(alpha: 0.34),
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Row(
+              children: [
+                Icon(icon, color: colors.primary, size: 21),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                ),
+                Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  color: colors.primary,
+                  size: 14,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

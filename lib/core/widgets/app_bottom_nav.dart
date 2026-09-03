@@ -8,11 +8,13 @@ class AppBottomNav extends StatelessWidget {
     required this.currentIndex,
     required this.onTap,
     required this.onAddTap,
+    this.isMoreOpen = false,
   }) : super(key: key);
 
   final int currentIndex;
   final ValueChanged<int> onTap;
   final VoidCallback onAddTap;
+  final bool isMoreOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -95,10 +97,11 @@ class AppBottomNav extends StatelessWidget {
                           onTap: () => onTap(3),
                         ),
                         _NavItemData(
-                          icon: Icons.menu_rounded,
-                          label: 'Menu',
+                          icon: Icons.keyboard_arrow_up_rounded,
+                          label: 'More',
                           isSelected: currentIndex == 4,
                           useLightShellStyle: true,
+                          rotationTurns: isMoreOpen ? 0.5 : 0,
                           onTap: () => onTap(4),
                         ),
                       ],
@@ -143,6 +146,7 @@ class _NavItemData {
     required this.isSelected,
     required this.useLightShellStyle,
     required this.onTap,
+    this.rotationTurns = 0,
   });
 
   final IconData icon;
@@ -150,6 +154,7 @@ class _NavItemData {
   final bool isSelected;
   final bool useLightShellStyle;
   final VoidCallback onTap;
+  final double rotationTurns;
 }
 
 class _NavItem extends StatelessWidget {
@@ -183,12 +188,17 @@ class _NavItem extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  item.icon,
-                  size: 20,
-                  color: item.isSelected
-                      ? selectedForeground
-                      : unselectedForeground,
+                AnimatedRotation(
+                  turns: item.rotationTurns,
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    item.icon,
+                    size: 20,
+                    color: item.isSelected
+                        ? selectedForeground
+                        : unselectedForeground,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(

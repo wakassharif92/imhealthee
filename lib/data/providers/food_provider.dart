@@ -45,6 +45,82 @@ class FoodProvider {
     }
   }
 
+  Future<FoodEntryModel> updateFoodEntry({
+    required String entryId,
+    required String text,
+    String? imageUrl,
+    String? drinkName,
+    int? drinkAmountMl,
+    List<String>? drinkTags,
+    String? drinkNote,
+    required DateTime createdAt,
+    required bool clearNutrition,
+  }) async {
+    try {
+      final payload = <String, dynamic>{
+        'text': text,
+        'image_url': imageUrl,
+        // Explicit UTC instant — see the note in FoodEntryModel.toSupabaseJson.
+        'created_at': createdAt.toUtc().toIso8601String(),
+      };
+      if (drinkName != null) {
+        payload['drink_name'] = drinkName;
+        payload['drink_amount_ml'] = drinkAmountMl;
+        payload['drink_tags'] = drinkTags ?? const <String>[];
+        payload['drink_note'] = drinkNote;
+      }
+      if (clearNutrition) {
+        payload.addAll({
+          'estimated_calories_kcal': null,
+          'estimated_protein_g': null,
+          'estimated_carbs_g': null,
+          'estimated_fat_g': null,
+          'nutrition_source': null,
+          'nutrition_calculated_at': null,
+        });
+      }
+
+      final response = await _client
+          .from(AppConfig.foodLogsTable)
+          .update(payload)
+          .eq('id', entryId)
+          .select()
+          .single();
+
+      return FoodEntryModel.fromJson(response);
+    } on PostgrestException catch (error) {
+      throw Exception(_formatSupabaseError(error));
+    }
+  }
+
+  Future<FoodEntryModel> updateNutrition({
+    required String entryId,
+    required int caloriesKcal,
+    required int proteinGrams,
+    required int carbsGrams,
+    required int fatGrams,
+  }) async {
+    try {
+      final response = await _client
+          .from(AppConfig.foodLogsTable)
+          .update({
+            'estimated_calories_kcal': caloriesKcal,
+            'estimated_protein_g': proteinGrams,
+            'estimated_carbs_g': carbsGrams,
+            'estimated_fat_g': fatGrams,
+            'nutrition_source': NutritionSource.atomAi,
+            'nutrition_calculated_at': DateTime.now().toIso8601String(),
+          })
+          .eq('id', entryId)
+          .select()
+          .single();
+
+      return FoodEntryModel.fromJson(response);
+    } on PostgrestException catch (error) {
+      throw Exception(_formatSupabaseError(error));
+    }
+  }
+
   Future<String> uploadFoodImage({
     required String userId,
     required String profileId,
@@ -93,7 +169,9 @@ class FoodProvider {
     }
 
     try {
-      await _client.storage.from(AppConfig.foodImagesBucket).remove([storagePath]);
+      await _client.storage
+          .from(AppConfig.foodImagesBucket)
+          .remove([storagePath]);
     } catch (_) {
       // Cleanup failures should not block the main user flow.
     }
@@ -132,7 +210,8 @@ class FoodProvider {
     }
   }
 
-  Future<List<FoodEntryModel>> fetchFoodLogsForUsers(List<String> userIds) async {
+  Future<List<FoodEntryModel>> fetchFoodLogsForUsers(
+      List<String> userIds) async {
     if (userIds.isEmpty) {
       return const <FoodEntryModel>[];
     }

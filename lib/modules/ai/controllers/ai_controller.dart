@@ -5,7 +5,10 @@ import '../../../core/services/session_service.dart';
 import '../../../core/services/subscription_service.dart';
 import '../../../data/models/analysis_model.dart';
 import '../../../data/models/food_entry_model.dart';
+import '../../../data/models/meal_plan_model.dart';
+import '../../../data/models/routine_plan_model.dart';
 import '../../../data/repositories/ai_repository.dart';
+import '../../food_log/controllers/food_controller.dart';
 
 class AIController extends GetxController {
   static const _pageSize = 10;
@@ -20,11 +23,22 @@ class AIController extends GetxController {
   final hasMore = true.obs;
   final actionInProgress = ''.obs;
   int _offset = 0;
+  Worker? _profileWorker;
 
   @override
   void onInit() {
     super.onInit();
+    _profileWorker = ever<String?>(
+      _session.activeProfileId,
+      (_) => loadHistory(),
+    );
     loadHistory();
+  }
+
+  @override
+  void onClose() {
+    _profileWorker?.dispose();
+    super.onClose();
   }
 
   Future<void> loadHistory() async {
@@ -49,7 +63,7 @@ class AIController extends GetxController {
       _offset = history.length;
       hasMore.value = history.length == _pageSize;
     } catch (error) {
-      Get.snackbar('Atom AI', '$error');
+      Get.snackbar('AI', '$error');
     } finally {
       isLoading.value = false;
     }
@@ -85,7 +99,7 @@ class AIController extends GetxController {
         hasMore.value = history.length == _pageSize;
       }
     } catch (error) {
-      Get.snackbar('Atom AI', '$error');
+      Get.snackbar('AI', '$error');
     } finally {
       isLoadingMore.value = false;
     }
@@ -93,18 +107,36 @@ class AIController extends GetxController {
 
   Future<AnalysisModel> saveFoodInsight(FoodEntryModel entry) async {
     _requireAiConsent();
-    final analysis = await _repository.createFoodEntryInsight(
+    final hasImage = entry.imageUrl != null && entry.imageUrl!.isNotEmpty;
+    final cost = hasImage ? AiCreditCost.heavy : AiCreditCost.standard;
+    final canUse = await _subscriptionService.canUseAi(
+      cost: cost,
+      featureName: entry.isDrink ? 'Drink AI insights' : 'Meal AI insights',
+    );
+    if (!canUse) {
+      throw Exception('AI insight is not available right now.');
+    }
+    final outcome = await _repository.createFoodEntryInsight(
       userId: _session.userId.value,
       profileId: _requireProfileId(),
       entry: entry,
     );
-    await _subscriptionService.consumeAi();
-    _insertAnalysis(analysis);
-    return analysis;
+    if (!outcome.usedFallback) {
+      await _subscriptionService.consumeAi(cost: cost);
+    }
+    _insertAnalysis(outcome.analysis);
+    return outcome.analysis;
   }
 
   Future<AnalysisModel> saveDailyInsight(DateTime date) async {
     _requireAiConsent();
+    final canUse = await _subscriptionService.canUseAi(
+      cost: AiCreditCost.standard,
+      featureName: 'Daily insight',
+    );
+    if (!canUse) {
+      throw Exception('AI insight is not available right now.');
+    }
     final title = _isSameDay(date, DateTime.now())
         ? "Today's insight"
         : _isSameDay(
@@ -113,15 +145,37 @@ class AIController extends GetxController {
           )
             ? "Yesterday's insight"
             : 'Daily insight';
-    final analysis = await _repository.createDailyInsight(
+
+    // The insight now breaks nutrition down per macro, which needs each
+    // log's macros calculated first. If the user skipped "Calculate
+    // nutrition" and jumped straight to a daily insight (from here or from
+    // the Food Log day-card button), do it now so those numbers aren't
+    // empty. calculateMissingNutrition already skips anything already
+    // calculated, so this is a no-op when nothing is pending.
+    final dayEntries = Get.find<FoodController>()
+        .foodList
+        .where((entry) => _isSameDay(entry.createdAt, date))
+        .toList();
+    if (dayEntries.isNotEmpty) {
+      // Not charged separately — the daily insight's own standard-cost
+      // charge below already covers this bundled prerequisite step.
+      await Get.find<FoodController>().calculateMissingNutrition(
+        dayEntries,
+        chargeCredits: false,
+      );
+    }
+
+    final outcome = await _repository.createDailyInsight(
       userId: _session.userId.value,
       profileId: _requireProfileId(),
       date: date,
       title: title,
     );
-    await _subscriptionService.consumeAi();
-    _insertAnalysis(analysis);
-    return analysis;
+    if (!outcome.usedFallback) {
+      await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
+    }
+    _insertAnalysis(outcome.analysis);
+    return outcome.analysis;
   }
 
   Future<AnalysisModel> runTodayInsight() async {
@@ -144,21 +198,162 @@ class AIController extends GetxController {
     }
   }
 
+  Future<AnalysisModel> runDailyInsightForDate(DateTime date) async {
+    actionInProgress.value = 'daily_insight';
+    try {
+      return await saveDailyInsight(date);
+    } finally {
+      actionInProgress.value = '';
+    }
+  }
+
   Future<AnalysisModel> runComparison(String type) async {
     _requireAiConsent();
     actionInProgress.value = type;
     try {
-      final analysis = await _repository.createComparisonInsight(
+      final canUse = await _subscriptionService.canUseAi(
+        cost: AiCreditCost.light,
+        featureName: labelForType(type),
+      );
+      if (!canUse) {
+        throw Exception('AI insight is not available right now.');
+      }
+      final outcome = await _repository.createComparisonInsight(
         userId: _session.userId.value,
         profileId: _requireProfileId(),
         type: type,
       );
-      await _subscriptionService.consumeAi();
-      _insertAnalysis(analysis);
-      return analysis;
+      if (!outcome.usedFallback) {
+        await _subscriptionService.consumeAi(cost: AiCreditCost.light);
+      }
+      _insertAnalysis(outcome.analysis);
+      return outcome.analysis;
     } finally {
       actionInProgress.value = '';
     }
+  }
+
+  Future<String?> unavailableReasonForDailyInsight({
+    required DateTime date,
+    required String label,
+  }) async {
+    final availability = await _repository.checkDailyInsightData(
+      userId: _session.userId.value,
+      profileId: _requireProfileId(),
+      date: date,
+      label: label,
+    );
+    return availability.hasData ? null : availability.message;
+  }
+
+  Future<String?> unavailableReasonForComparison(String type) async {
+    final availability = await _repository.checkComparisonInsightData(
+      userId: _session.userId.value,
+      profileId: _requireProfileId(),
+      type: type,
+    );
+    return availability.hasData ? null : availability.message;
+  }
+
+  Future<String> reviewMealPlan({
+    required String purpose,
+    required String notes,
+    required List<MealPlanItemModel> items,
+  }) async {
+    _requireAiConsent();
+    final canUse = await _subscriptionService.canUseAi(
+      cost: AiCreditCost.light,
+      featureName: 'Meal Plan AI review',
+    );
+    if (!canUse) {
+      throw Exception('AI review is not available right now.');
+    }
+    final result = await _repository.reviewMealPlan(
+      purpose: purpose,
+      notes: notes,
+      items: items,
+    );
+    await _subscriptionService.consumeAi(cost: AiCreditCost.light);
+    return result;
+  }
+
+  Future<AnalysisModel> checkMealPlanToday({
+    required MealPlanModel plan,
+    required List<MealPlanItemLogModel> todayLogs,
+  }) async {
+    _requireAiConsent();
+    final canUse = await _subscriptionService.canUseAi(
+      cost: AiCreditCost.standard,
+      featureName: 'Meal Plan check',
+    );
+    if (!canUse) {
+      throw Exception('AI check is not available right now.');
+    }
+    final analysis = await _repository.createMealPlanAdherenceInsight(
+      userId: _session.userId.value,
+      profileId: _requireProfileId(),
+      plan: plan,
+      todayLogs: todayLogs,
+    );
+    await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
+    _insertAnalysis(analysis);
+    return analysis;
+  }
+
+  Future<List<AnalysisModel>> getMealPlanChecks(MealPlanModel plan) {
+    final profileId = _session.activeProfileId.value;
+    if (profileId == null || profileId.isEmpty) {
+      return Future.value(const <AnalysisModel>[]);
+    }
+    return _repository.fetchMealPlanChecks(
+      userId: _session.userId.value,
+      profileId: profileId,
+      planTitle: plan.title,
+    );
+  }
+
+  Future<String> reviewRoutinePlan({
+    required String mode,
+    required String context,
+    required List<RoutinePlanItemModel> items,
+  }) async {
+    _requireAiConsent();
+    final canUse = await _subscriptionService.canUseAi(
+      cost: AiCreditCost.light,
+      featureName: 'Routine Plan AI review',
+    );
+    if (!canUse) {
+      throw Exception('AI review is not available right now.');
+    }
+    final result = await _repository.reviewRoutinePlan(
+      mode: mode,
+      context: context,
+      items: items,
+    );
+    await _subscriptionService.consumeAi(cost: AiCreditCost.light);
+    return result;
+  }
+
+  Future<String> supportEmotion({
+    required String emotion,
+    required int intensity,
+    required String reason,
+  }) async {
+    _requireAiConsent();
+    final canUse = await _subscriptionService.canUseAi(
+      cost: AiCreditCost.standard,
+      featureName: 'Emotions Hub AI support',
+    );
+    if (!canUse) {
+      throw Exception('AI support is not available right now.');
+    }
+    final result = await _repository.supportEmotion(
+      emotion: emotion,
+      intensity: intensity,
+      reason: reason,
+    );
+    await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
+    return result;
   }
 
   String labelForType(String type) {
@@ -174,15 +369,15 @@ class AIController extends GetxController {
     }
   }
 
-  Future<bool> canUseAi(String featureName) {
+  Future<bool> canUseAi(String featureName, {int cost = AiCreditCost.light}) {
     if (!_session.hasGrantedAiConsent.value) {
       Get.snackbar(
-        'Atom AI',
+        'AI',
         'Please allow AI data sharing first to use $featureName.',
       );
       return Future<bool>.value(false);
     }
-    return _subscriptionService.canUseAi(featureName: featureName);
+    return _subscriptionService.canUseAi(cost: cost, featureName: featureName);
   }
 
   void _insertAnalysis(AnalysisModel analysis) {
@@ -193,14 +388,14 @@ class AIController extends GetxController {
   String _requireProfileId() {
     final profileId = _session.activeProfileId.value;
     if (profileId == null || profileId.isEmpty) {
-      throw Exception('Choose a profile before using Atom AI.');
+      throw Exception('Choose a profile before using AI.');
     }
     return profileId;
   }
 
   void _requireAiConsent() {
     if (!_session.hasGrantedAiConsent.value) {
-      throw Exception('Please allow AI data sharing before using Atom AI.');
+      throw Exception('Please allow AI data sharing before using AI.');
     }
   }
 

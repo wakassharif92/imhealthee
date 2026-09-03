@@ -14,6 +14,7 @@ class StepProvider {
   final Health _health;
   final SupabaseClient _client;
   static const _stepTypes = [HealthDataType.STEPS];
+  bool _isConfigured = false;
 
   Future<List<StepEntryModel>> fetchStepLogs({
     required String userId,
@@ -53,6 +54,22 @@ class StepProvider {
     return history;
   }
 
+  Future<List<StepEntryModel>> fetchStoredStepLogs({
+    required String userId,
+    required String profileId,
+  }) async {
+    final response = await _client
+        .from(AppConfig.stepLogsTable)
+        .select()
+        .eq('user_id', userId)
+        .eq('profile_id', profileId)
+        .order('date', ascending: false);
+
+    return (response as List<dynamic>)
+        .map((item) => StepEntryModel.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
   Future<void> syncStepLogs(List<StepEntryModel> logs) async {
     if (logs.isEmpty) {
       return;
@@ -77,6 +94,15 @@ class StepProvider {
   }
 
   Future<bool> ensureStepAccess() async {
+    await _configureHealth();
+
+    if (Platform.isAndroid && !await _health.isHealthConnectAvailable()) {
+      await _health.installHealthConnect();
+      throw Exception(
+        'Install or update Health Connect, then tap Connect Steps again.',
+      );
+    }
+
     try {
       final hasPermissions = await _health.hasPermissions(_stepTypes) ?? false;
       if (hasPermissions) {
@@ -92,6 +118,14 @@ class StepProvider {
       await _tryRequestAndroidHistoryAccess();
     }
     return granted;
+  }
+
+  Future<void> _configureHealth() async {
+    if (_isConfigured) {
+      return;
+    }
+    await _health.configure();
+    _isConfigured = true;
   }
 
   Future<void> _tryRequestAndroidHistoryAccess() async {

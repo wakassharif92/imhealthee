@@ -11,4 +11,5 @@ class AppRoutes {
   static const steps = '/steps';
   static const ai = '/ai';
   static const profile = '/profile';
+  static const developerGallery = '/developer-gallery';
 }

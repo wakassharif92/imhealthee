@@ -35,11 +35,11 @@ class AnalysisModel {
       type: '${json['type']}',
       sourceType: '${json['sourceType'] ?? json['source_type'] ?? ''}',
       title: '${json['title'] ?? ''}',
-      contextSummary: '${json['contextSummary'] ?? json['context_summary'] ?? ''}',
+      contextSummary:
+          '${json['contextSummary'] ?? json['context_summary'] ?? ''}',
       result: '${json['result'] ?? ''}',
       createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}'),
-      relatedDate:
-          relatedDate == null ? null : DateTime.parse('$relatedDate'),
+      relatedDate: relatedDate == null ? null : DateTime.parse('$relatedDate'),
       details: rawDetails is Map<String, dynamic>
           ? AIInsightDetails.fromJson(rawDetails)
           : rawDetails is Map
@@ -86,18 +86,29 @@ class AIInsightDetails {
     required this.healthyOrNotReason,
     required this.suggestion,
     required this.estimatedCalories,
+    this.estimatedProtein = '',
+    this.estimatedCarbs = '',
+    this.estimatedFat = '',
     required this.atomAiSays,
+    this.nutritionTargets,
+    this.nutritionActuals,
   });
 
   final String healthLabel;
   final String healthyOrNotReason;
   final String suggestion;
   final String estimatedCalories;
+  final String estimatedProtein;
+  final String estimatedCarbs;
+  final String estimatedFat;
   final String atomAiSays;
+  final Map<String, dynamic>? nutritionTargets;
+  final Map<String, dynamic>? nutritionActuals;
 
   factory AIInsightDetails.fromJson(Map<String, dynamic> json) {
     return AIInsightDetails(
-      healthLabel: '${json['health_label'] ?? json['healthLabel'] ?? ''}'.trim(),
+      healthLabel:
+          '${json['health_label'] ?? json['healthLabel'] ?? ''}'.trim(),
       healthyOrNotReason:
           '${json['healthy_or_not_reason'] ?? json['healthyOrNotReason'] ?? ''}'
               .trim(),
@@ -105,7 +116,38 @@ class AIInsightDetails {
       estimatedCalories:
           '${json['estimated_calories'] ?? json['estimatedCalories'] ?? ''}'
               .trim(),
+      estimatedProtein:
+          '${json['estimated_protein'] ?? json['estimatedProtein'] ?? ''}'
+              .trim(),
+      estimatedCarbs:
+          '${json['estimated_carbs'] ?? json['estimatedCarbs'] ?? ''}'.trim(),
+      estimatedFat:
+          '${json['estimated_fat'] ?? json['estimatedFat'] ?? ''}'.trim(),
       atomAiSays: '${json['atom_ai_says'] ?? json['atomAiSays'] ?? ''}'.trim(),
+      nutritionTargets: _mapFromJson(
+        json['nutrition_targets'] ?? json['nutritionTargets'],
+      ),
+      nutritionActuals: _mapFromJson(
+        json['nutrition_actuals'] ?? json['nutritionActuals'],
+      ),
+    );
+  }
+
+  AIInsightDetails copyWith({
+    Map<String, dynamic>? nutritionTargets,
+    Map<String, dynamic>? nutritionActuals,
+  }) {
+    return AIInsightDetails(
+      healthLabel: healthLabel,
+      healthyOrNotReason: healthyOrNotReason,
+      suggestion: suggestion,
+      estimatedCalories: estimatedCalories,
+      estimatedProtein: estimatedProtein,
+      estimatedCarbs: estimatedCarbs,
+      estimatedFat: estimatedFat,
+      atomAiSays: atomAiSays,
+      nutritionTargets: nutritionTargets ?? this.nutritionTargets,
+      nutritionActuals: nutritionActuals ?? this.nutritionActuals,
     );
   }
 
@@ -115,7 +157,22 @@ class AIInsightDetails {
       'healthy_or_not_reason': healthyOrNotReason,
       'suggestion': suggestion,
       'estimated_calories': estimatedCalories,
+      if (estimatedProtein.isNotEmpty) 'estimated_protein': estimatedProtein,
+      if (estimatedCarbs.isNotEmpty) 'estimated_carbs': estimatedCarbs,
+      if (estimatedFat.isNotEmpty) 'estimated_fat': estimatedFat,
       'atom_ai_says': atomAiSays,
+      if (nutritionTargets != null) 'nutrition_targets': nutritionTargets,
+      if (nutritionActuals != null) 'nutrition_actuals': nutritionActuals,
     };
+  }
+
+  static Map<String, dynamic>? _mapFromJson(dynamic value) {
+    if (value is Map<String, dynamic>) {
+      return value;
+    }
+    if (value is Map) {
+      return value.cast<String, dynamic>();
+    }
+    return null;
   }
 }

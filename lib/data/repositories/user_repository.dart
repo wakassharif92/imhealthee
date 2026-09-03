@@ -1,3 +1,4 @@
+import '../models/account_profile_model.dart';
 import '../models/user_model.dart';
 import '../providers/user_provider.dart';
 
@@ -15,12 +16,16 @@ class UserRepository {
   }
 
   Future<UserModel> createUser({
+    String? id,
+    String? profileId,
     required String accountName,
     required String email,
     bool hasChosenName = true,
     bool hasCompletedOnboarding = true,
   }) {
     return _provider.createUser(
+      id: id,
+      profileId: profileId,
       accountName: accountName,
       email: email,
       hasChosenName: hasChosenName,
@@ -115,6 +120,20 @@ class UserRepository {
       dateOfBirth: dateOfBirth,
       country: country,
       gender: gender,
+    );
+  }
+
+  Future<UserModel> updateNutritionTargetPreferences({
+    required String userId,
+    required String profileId,
+    required NutritionGoal nutritionGoal,
+    required ActivityLevel activityLevel,
+  }) {
+    return _provider.updateNutritionTargetPreferences(
+      userId: userId,
+      profileId: profileId,
+      nutritionGoal: nutritionGoal,
+      activityLevel: activityLevel,
     );
   }
 

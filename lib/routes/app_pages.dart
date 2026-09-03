@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 import 'package:imhealthee/modules/steps/bindings/home_binding.dart';
 
+import '../dev_gallery/developer_gallery_view.dart';
 import '../modules/ai/bindings/ai_binding.dart';
 import '../modules/ai/views/ai_analysis_view.dart';
 import '../modules/auth/bindings/auth_binding.dart';
@@ -105,6 +106,20 @@ class AppPages {
         SocialBinding(),
         AIBinding(),
         ProfileBinding(),
+      ],
+    ),
+    GetPage(
+      name: AppRoutes.developerGallery,
+      page: () => const DeveloperGalleryView(),
+      bindings: [
+        ShellBinding(),
+        StepsBinding(),
+        FoodBinding(),
+        SocialBinding(),
+        AIBinding(),
+        ProfileBinding(),
+        ProfilePickerBinding(),
+        WelcomeBinding(),
       ],
     ),
   ];

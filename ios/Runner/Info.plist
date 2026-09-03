@@ -44,6 +44,8 @@
 		<string>ImHealthee may save health-related progress in the future.</string>
 		<key>NSCameraUsageDescription</key>
 		<string>IMHealthee uses the camera so you can capture meals and let Atom AI detect your food.</string>
+		<key>NSLocationWhenInUseUsageDescription</key>
+		<string>IMHealthee uses your approximate location only when you allow it to adjust your daily water target for local climate.</string>
 		<key>UIApplicationSceneManifest</key>
 		<dict>
 			<key>UIApplicationSupportsMultipleScenes</key>

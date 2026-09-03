@@ -43,9 +43,35 @@ class StepsView extends GetView<StepsController> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Today',
-                            style: Theme.of(context).textTheme.titleMedium,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Today',
+                                  style:
+                                      Theme.of(context).textTheme.titleMedium,
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: controller.isSyncing.value
+                                    ? null
+                                    : controller.syncFromDevice,
+                                icon: controller.isSyncing.value
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.sync_rounded),
+                                label: Text(
+                                  controller.isSyncing.value
+                                      ? 'Syncing...'
+                                      : 'Sync steps',
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 12),
                           Text(
@@ -379,13 +405,17 @@ class _ConnectHealthCard extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               controller.errorMessage.value ??
-                  'Allow Apple Health or Health Connect so we can show your real steps.',
+                  'Allow Apple Health or Health Connect, then sync to log '
+                      "this profile's steps.",
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: controller.loadSteps,
-              child: const Text('Connect Steps'),
+              onPressed:
+                  controller.isSyncing.value ? null : controller.syncFromDevice,
+              child: Text(
+                controller.isSyncing.value ? 'Syncing...' : 'Sync steps',
+              ),
             ),
           ],
         ),

@@ -10,10 +10,10 @@ class SubscriptionStatusModel {
     required this.startedAt,
     required this.renewalDate,
     required this.nextRefillDate,
-    required this.aiUsed,
-    required this.imageUsed,
+    required this.creditsUsed,
     required this.profileLimit,
     required this.willCancelAtPeriodEnd,
+    this.creditLimitOverride,
     this.cancelAt,
   });
 
@@ -21,47 +21,42 @@ class SubscriptionStatusModel {
   final DateTime startedAt;
   final DateTime renewalDate;
   final DateTime nextRefillDate;
-  final int aiUsed;
-  final int imageUsed;
+  final int creditsUsed;
   final int? profileLimit;
   final bool willCancelAtPeriodEnd;
+  final int? creditLimitOverride;
   final DateTime? cancelAt;
 
   bool get isPremium => plan != SubscriptionPlan.free;
   bool get isFree => plan == SubscriptionPlan.free;
   bool get isCancelled => willCancelAtPeriodEnd;
 
-  int get aiLimit {
+  int get creditLimit {
+    final override = creditLimitOverride;
+    if (override != null) {
+      return override;
+    }
     switch (plan) {
       case SubscriptionPlan.free:
-        return 5;
+        return 30;
       case SubscriptionPlan.monthly:
+        return 600;
       case SubscriptionPlan.yearly:
-        return 500;
+        return 800;
     }
   }
 
-  int get imageLimit {
-    switch (plan) {
-      case SubscriptionPlan.free:
-        return 3;
-      case SubscriptionPlan.monthly:
-      case SubscriptionPlan.yearly:
-        return 100;
-    }
-  }
-
-  int get remainingAi => (aiLimit - aiUsed).clamp(0, aiLimit);
-  int get remainingImages => (imageLimit - imageUsed).clamp(0, imageLimit);
+  int get remainingCredits =>
+      (creditLimit - creditsUsed).clamp(0, creditLimit);
 
   String get planName {
     switch (plan) {
       case SubscriptionPlan.free:
         return 'Free';
       case SubscriptionPlan.monthly:
-        return 'Premium Monthly';
+        return 'Family Monthly';
       case SubscriptionPlan.yearly:
-        return 'Premium Yearly';
+        return 'Family Annual';
     }
   }
 
@@ -72,7 +67,7 @@ class SubscriptionStatusModel {
       case SubscriptionPlan.monthly:
         return 'Billed monthly';
       case SubscriptionPlan.yearly:
-        return 'Billed yearly';
+        return 'Billed annually';
     }
   }
 
@@ -81,9 +76,9 @@ class SubscriptionStatusModel {
       case SubscriptionPlan.free:
         return 'PKR 0';
       case SubscriptionPlan.monthly:
-        return 'PKR 1,300';
+        return 'PKR 299 / \$2.99';
       case SubscriptionPlan.yearly:
-        return 'PKR 9,900';
+        return 'PKR 2,999 / \$24.99';
     }
   }
 }

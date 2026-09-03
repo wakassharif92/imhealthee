@@ -5,6 +5,7 @@ import '../../../core/utils/date_utils.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../data/models/connection_model.dart';
 import '../../../data/models/food_entry_model.dart';
+import '../../../data/models/sharing_preferences_model.dart';
 import '../../../data/models/step_entry_model.dart';
 import '../controllers/social_controller.dart';
 import '../../steps/utils/steps_analytics.dart';
@@ -131,13 +132,27 @@ Widget _buildConnectionTile({
       return _ConnectionTile(
         name: controller.displayNameForConnection(connection),
         email: controller.displayEmailForConnection(connection),
-        trailing: IconButton(
-          onPressed: () => _showConnectionHistory(
-            context: context,
-            controller: controller,
-            connection: connection,
-          ),
-          icon: const Icon(Icons.arrow_forward_ios_rounded),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: 'Sharing settings',
+              onPressed: () => _showSharingSettingsSheet(
+                context: context,
+                controller: controller,
+                connection: connection,
+              ),
+              icon: const Icon(Icons.tune_rounded),
+            ),
+            IconButton(
+              onPressed: () => _showConnectionHistory(
+                context: context,
+                controller: controller,
+                connection: connection,
+              ),
+              icon: const Icon(Icons.arrow_forward_ios_rounded),
+            ),
+          ],
         ),
         bottom: _ConnectedStepsSummary(
           controller: controller,
@@ -272,7 +287,8 @@ class _PeopleTabButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
-              color: isActive ? activeColor : activeColor.withValues(alpha: 0.7),
+              color:
+                  isActive ? activeColor : activeColor.withValues(alpha: 0.7),
             ),
           ),
           child: Center(
@@ -434,9 +450,10 @@ class _ConnectionTile extends StatelessWidget {
                     children: [
                       Text(
                         name,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -729,6 +746,160 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
+Future<void> _showSharingSettingsSheet({
+  required BuildContext context,
+  required SocialController controller,
+  required ConnectionModel connection,
+}) {
+  final userName = controller.displayNameForConnection(connection);
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) {
+      return FutureBuilder<Set<String>>(
+        future: controller.loadMySharingPreferences(connection),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const SizedBox(
+              height: 240,
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          final initial = snapshot.data ?? SharingCategories.defaults;
+          return _SharingSettingsSheetBody(
+            userName: userName,
+            initialCategories: initial,
+            controller: controller,
+            connection: connection,
+          );
+        },
+      );
+    },
+  );
+}
+
+class _SharingSettingsSheetBody extends StatefulWidget {
+  const _SharingSettingsSheetBody({
+    required this.userName,
+    required this.initialCategories,
+    required this.controller,
+    required this.connection,
+  });
+
+  final String userName;
+  final Set<String> initialCategories;
+  final SocialController controller;
+  final ConnectionModel connection;
+
+  @override
+  State<_SharingSettingsSheetBody> createState() =>
+      _SharingSettingsSheetBodyState();
+}
+
+class _SharingSettingsSheetBodyState
+    extends State<_SharingSettingsSheetBody> {
+  late final Set<String> _selected = {...widget.initialCategories};
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: Container(
+                    width: 42,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: colors.outlineVariant,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Sharing settings',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Choose what ${widget.userName} can see of yours.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                ...SharingCategories.all.map(
+                  (category) => CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _selected.contains(category),
+                    title: Text(SharingCategories.labelFor(category)),
+                    onChanged: (value) {
+                      setState(() {
+                        if (value == true) {
+                          _selected.add(category);
+                        } else {
+                          _selected.remove(category);
+                        }
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Obx(
+                  () => SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: widget.controller.isSavingSharingPreferences.value
+                          ? null
+                          : () async {
+                              await widget.controller.saveSharingPreferences(
+                                connection: widget.connection,
+                                categories: _selected,
+                              );
+                              if (context.mounted) {
+                                Navigator.of(context).pop();
+                              }
+                            },
+                      child: widget.controller.isSavingSharingPreferences.value
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Save'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Future<void> _showConnectionHistory({
   required BuildContext context,
   required SocialController controller,
@@ -896,9 +1067,11 @@ Future<void> _showConnectionStepsSheet({
                                         padding:
                                             const EdgeInsets.only(right: 10),
                                         child: _SocialRangePill(
-                                          label: StepsAnalytics.rangeLabel(item),
+                                          label:
+                                              StepsAnalytics.rangeLabel(item),
                                           isActive: item == range,
-                                          onTap: () => selectedRange.value = item,
+                                          onTap: () =>
+                                              selectedRange.value = item,
                                         ),
                                       ),
                                     )
@@ -1021,7 +1194,7 @@ class _HistoryFoodCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final description = (entry.text ?? '').trim();
+    final description = entry.displayText;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -1038,36 +1211,42 @@ class _HistoryFoodCard extends StatelessWidget {
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: colors.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              profileName,
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w700,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
                   ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+                  child: Text(
+                    profileName,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Expanded(
                       child: Text(
                         description.isEmpty
-                            ? (_hasImage ? 'Photo food log' : 'Food log entry')
+                            ? (_hasImage
+                                ? 'Photo food log'
+                                : entry.isDrink
+                                    ? 'Drink log entry'
+                                    : 'Food log entry')
                             : description,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              height: 1.2,
-                            ),
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.2,
+                                ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -1111,10 +1290,11 @@ class _HistoryFoodCard extends StatelessWidget {
                         ),
                         child: Text(
                           'Image',
-                          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                color: colors.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.labelMedium?.copyWith(
+                                    color: colors.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                         ),
                       ),
                     ],
@@ -1149,7 +1329,8 @@ class _HistoryLeadingPreview extends StatelessWidget {
           ? Image.network(
               entry.imageUrl!,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _HistoryFallbackPreview(entry: entry),
+              errorBuilder: (_, __, ___) =>
+                  _HistoryFallbackPreview(entry: entry),
             )
           : _HistoryFallbackPreview(entry: entry),
     );
@@ -1180,7 +1361,9 @@ class _HistoryFallbackPreview extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.restaurant_menu_rounded,
+              entry.isDrink
+                  ? Icons.local_drink_rounded
+                  : Icons.restaurant_menu_rounded,
               color: colors.primary,
               size: 22,
             ),

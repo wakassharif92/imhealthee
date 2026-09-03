@@ -95,6 +95,7 @@ class AppTheme {
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         ),
       ),
+      chipTheme: const ChipThemeData(showCheckmark: false),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: primary,
         foregroundColor: Colors.white,
@@ -227,6 +228,7 @@ class AppTheme {
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         ),
       ),
+      chipTheme: const ChipThemeData(showCheckmark: false),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: primary,
         foregroundColor: Color(0xFF34410F),

@@ -14,6 +14,7 @@ import '../../data/models/subscription_status_model.dart';
 import '../../modules/profile/controllers/subscription_controller.dart';
 import '../../modules/profile/views/subscription_view.dart';
 import '../config/app_config.dart';
+import 'remote_config_service.dart';
 import 'session_service.dart';
 
 class PurchaseCancelledException implements Exception {
@@ -28,6 +29,10 @@ class StoreProductsStatus {
     required this.storeAvailable,
     required this.monthlyAvailable,
     required this.yearlyAvailable,
+    this.monthlyPrice,
+    this.yearlyPrice,
+    this.monthlyOriginalPrice,
+    this.yearlyOriginalPrice,
     this.errorMessage,
     this.notFoundIds = const [],
   });
@@ -35,6 +40,13 @@ class StoreProductsStatus {
   final bool storeAvailable;
   final bool monthlyAvailable;
   final bool yearlyAvailable;
+  final String? monthlyPrice;
+  final String? yearlyPrice;
+  // Full/original-tier price, always fetched regardless of whether the
+  // offer is currently active — used to show a crossed-out reference price
+  // alongside the currently-sellable price when the offer is on.
+  final String? monthlyOriginalPrice;
+  final String? yearlyOriginalPrice;
   final String? errorMessage;
   final List<String> notFoundIds;
 
@@ -60,20 +72,27 @@ class SubscriptionService extends GetxService {
   static const _renewalDateKey = 'subscription_renewal_date_v1';
   static const _cancelAtKey = 'subscription_cancel_at_v1';
   static const _willCancelKey = 'subscription_will_cancel_v1';
-  static const _usageMonthKey = 'subscription_usage_month_v1';
-  static const _aiUsedKey = 'subscription_ai_used_v1';
-  static const _imageUsedKey = 'subscription_image_used_v1';
+  static const _usagePeriodKey = 'subscription_usage_period_v2';
+  static const _creditsUsedKey = 'subscription_credits_used_v2';
 
   final currentStatus = Rxn<SubscriptionStatusModel>();
 
   StreamSubscription<List<PurchaseDetails>>? _purchaseSubscription;
-  final Map<String, Completer<SubscriptionStatusModel>> _purchaseCompleters = {};
+  final Map<String, Completer<SubscriptionStatusModel>> _purchaseCompleters =
+      {};
   Completer<SubscriptionStatusModel>? _restoreCompleter;
   bool _storeInitialized = false;
   bool _storeAvailable = false;
   final Map<String, ProductDetails> _products = {};
 
   SessionService get _session => Get.find<SessionService>();
+  RemoteConfigService get _remoteConfig => Get.find<RemoteConfigService>();
+
+  String get _storeName {
+    if (Platform.isIOS) return 'App Store';
+    if (Platform.isAndroid) return 'Google Play';
+    return 'store';
+  }
 
   Future<SubscriptionStatusModel> loadStatus() async {
     await _ensureStoreInitialized();
@@ -96,12 +115,12 @@ class SubscriptionService extends GetxService {
   }
 
   Future<SubscriptionStatusModel> buyPlan(SubscriptionPlan plan) async {
-    if (!Platform.isIOS) {
-      throw Exception('Apple memberships are currently available on iPhone only.');
+    if (!Platform.isIOS && !Platform.isAndroid) {
+      throw Exception('Memberships are available on iPhone and Android only.');
     }
     await _ensureStoreInitialized();
     if (!_storeAvailable) {
-      throw Exception('App Store purchases are not available right now.');
+      throw Exception('$_storeName purchases are not available right now.');
     }
 
     final productId = _productIdForPlan(plan);
@@ -128,7 +147,7 @@ class SubscriptionService extends GetxService {
 
     if (!launched) {
       _purchaseCompleters.remove(productId);
-      throw Exception('Could not start the App Store purchase flow.');
+      throw Exception('Could not start the $_storeName purchase flow.');
     }
 
     return completer.future.timeout(
@@ -141,12 +160,13 @@ class SubscriptionService extends GetxService {
   }
 
   Future<SubscriptionStatusModel> restorePurchases() async {
-    if (!Platform.isIOS) {
-      throw Exception('Apple membership restore is available on iPhone only.');
+    if (!Platform.isIOS && !Platform.isAndroid) {
+      throw Exception(
+          'Membership restore is available on iPhone and Android only.');
     }
     await _ensureStoreInitialized();
     if (!_storeAvailable) {
-      throw Exception('App Store purchases are not available right now.');
+      throw Exception('$_storeName purchases are not available right now.');
     }
 
     _restoreCompleter = Completer<SubscriptionStatusModel>();
@@ -166,28 +186,30 @@ class SubscriptionService extends GetxService {
   }
 
   Future<StoreProductsStatus> loadStoreProductsStatus() async {
-    if (!Platform.isIOS) {
+    if (!Platform.isIOS && !Platform.isAndroid) {
       return const StoreProductsStatus(
         storeAvailable: false,
         monthlyAvailable: false,
         yearlyAvailable: false,
-        errorMessage: 'App Store memberships are available on Apple devices only.',
+        errorMessage: 'Memberships are available on iPhone and Android only.',
       );
     }
 
     await _ensureStoreInitialized();
     if (!_storeAvailable) {
-      return const StoreProductsStatus(
+      return StoreProductsStatus(
         storeAvailable: false,
         monthlyAvailable: false,
         yearlyAvailable: false,
-        errorMessage: 'App Store purchases are not available right now.',
+        errorMessage: '$_storeName purchases are not available right now.',
       );
     }
 
     final response = await _inAppPurchase.queryProductDetails({
-      AppConfig.monthlySubscriptionProductId,
-      AppConfig.yearlySubscriptionProductId,
+      AppConfig.monthlyOfferProductId,
+      AppConfig.yearlyOfferProductId,
+      AppConfig.monthlyOriginalProductId,
+      AppConfig.yearlyOriginalProductId,
     });
 
     if (response.error != null) {
@@ -203,84 +225,78 @@ class SubscriptionService extends GetxService {
       _products[product.id] = product;
     }
 
+    final offerActive = _remoteConfig.isOfferActive.value;
+    final monthlySellingId = offerActive
+        ? AppConfig.monthlyOfferProductId
+        : AppConfig.monthlyOriginalProductId;
+    final yearlySellingId = offerActive
+        ? AppConfig.yearlyOfferProductId
+        : AppConfig.yearlyOriginalProductId;
+
+    // Only the pair actually being sold needs to resolve for the plan to
+    // be purchasable — the other tier's product is just used for the
+    // crossed-out reference price and doesn't block purchase if missing.
+    final requiredNotFound = response.notFoundIDs
+        .where((id) => id == monthlySellingId || id == yearlySellingId)
+        .toList();
+
     return StoreProductsStatus(
       storeAvailable: true,
-      monthlyAvailable: _products.containsKey(
-        AppConfig.monthlySubscriptionProductId,
-      ),
-      yearlyAvailable: _products.containsKey(
-        AppConfig.yearlySubscriptionProductId,
-      ),
+      monthlyAvailable: _products.containsKey(monthlySellingId),
+      yearlyAvailable: _products.containsKey(yearlySellingId),
       notFoundIds: response.notFoundIDs,
-      errorMessage: response.notFoundIDs.isNotEmpty
-          ? 'The App Store could not load: ${response.notFoundIDs.join(', ')}.'
+      monthlyPrice: _products[monthlySellingId]?.price,
+      yearlyPrice: _products[yearlySellingId]?.price,
+      monthlyOriginalPrice:
+          _products[AppConfig.monthlyOriginalProductId]?.price,
+      yearlyOriginalPrice:
+          _products[AppConfig.yearlyOriginalProductId]?.price,
+      errorMessage: requiredNotFound.isNotEmpty
+          ? '$_storeName could not load: ${requiredNotFound.join(', ')}.'
           : null,
     );
   }
 
   Future<SubscriptionStatusModel> cancelMembership() async {
-    if (!Platform.isIOS) {
-      throw Exception('Membership management is available on iPhone only.');
+    if (!Platform.isIOS && !Platform.isAndroid) {
+      throw Exception(
+          'Membership management is available on iPhone and Android only.');
     }
+    final url = Platform.isAndroid
+        ? 'https://play.google.com/store/account/subscriptions'
+        : 'https://apps.apple.com/account/subscriptions';
     final opened = await launchUrl(
-      Uri.parse('https://apps.apple.com/account/subscriptions'),
+      Uri.parse(url),
       mode: LaunchMode.externalApplication,
     );
     if (!opened) {
-      throw Exception('Could not open App Store subscription settings.');
+      throw Exception('Could not open $_storeName subscription settings.');
     }
     return loadStatus();
   }
 
   Future<bool> canUseAi({
+    required int cost,
     String featureName = 'AI insights',
     bool showDialog = true,
   }) async {
     final status = await loadStatus();
-    if (status.remainingAi > 0) {
+    if (status.remainingCredits >= cost) {
       return true;
     }
     if (showDialog) {
       await _showLimitDialog(
         title: '$featureName limit reached',
         message:
-            'Your ${status.planName} plan has no AI insights left right now. Upgrade to keep using Atom AI.',
+            'Your ${status.planName} plan has no AI credits left right now. Upgrade to keep using AI.',
       );
     }
     return false;
   }
 
-  Future<void> consumeAi() async {
+  Future<void> consumeAi({required int cost}) async {
     final status = await loadStatus();
-    await _incrementUsage(
-      aiUsed: status.aiUsed + 1,
-      imageUsed: status.imageUsed,
-    );
-  }
-
-  Future<bool> canUseImageScan({
-    bool showDialog = true,
-  }) async {
-    final status = await loadStatus();
-    if (status.remainingImages > 0) {
-      return true;
-    }
-    if (showDialog) {
-      await _showLimitDialog(
-        title: 'Food image scan limit reached',
-        message:
-            'Your ${status.planName} plan has no food image scans left right now. Upgrade to keep scanning meals.',
-      );
-    }
-    return false;
-  }
-
-  Future<void> consumeImageScan() async {
-    final status = await loadStatus();
-    await _incrementUsage(
-      aiUsed: status.aiUsed,
-      imageUsed: status.imageUsed + 1,
-    );
+    await _incrementUsage(status.creditsUsed + cost);
   }
 
   Future<bool> canAddProfile(int currentProfiles) async {
@@ -293,21 +309,19 @@ class SubscriptionService extends GetxService {
     await _showLimitDialog(
       title: 'Profile limit reached',
       message:
-          'Free membership includes 1 profile. Upgrade to add more family profiles.',
+          'Free membership includes 2 profiles. Upgrade to add more family profiles.',
     );
     return false;
   }
 
-  Future<void> _incrementUsage({
-    required int aiUsed,
-    required int imageUsed,
-  }) async {
+  Future<void> _incrementUsage(int creditsUsed) async {
     final now = DateTime.now();
-    final periodKey = _usageKey(now);
+    final plan = _planFromString(_prefs.getString(_planKey));
+    final startedAt = _dateFromString(_prefs.getString(_startedAtKey)) ?? now;
+    final periodKey = _periodKeyFor(plan, startedAt, now);
 
-    await _prefs.setString(_usageMonthKey, periodKey);
-    await _prefs.setInt(_aiUsedKey, aiUsed);
-    await _prefs.setInt(_imageUsedKey, imageUsed);
+    await _prefs.setString(_usagePeriodKey, periodKey);
+    await _prefs.setInt(_creditsUsedKey, creditsUsed);
 
     final userId = _session.userId.value;
     if (userId.isNotEmpty) {
@@ -316,8 +330,7 @@ class SubscriptionService extends GetxService {
           {
             'user_id': userId,
             'period_key': periodKey,
-            'ai_used': aiUsed,
-            'image_used': imageUsed,
+            'credits_used': creditsUsed,
           },
           onConflict: 'user_id,period_key',
         );
@@ -341,7 +354,7 @@ class SubscriptionService extends GetxService {
         for (final completer in _purchaseCompleters.values) {
           if (!completer.isCompleted) {
             completer.completeError(
-              Exception('The App Store purchase stream failed.'),
+              Exception('The $_storeName purchase stream failed.'),
             );
           }
         }
@@ -377,7 +390,7 @@ class SubscriptionService extends GetxService {
       final missing = response.notFoundIDs.isEmpty
           ? productId
           : response.notFoundIDs.join(', ');
-      throw Exception('The App Store could not load: $missing.');
+      throw Exception('$_storeName could not load: $missing.');
     }
   }
 
@@ -393,7 +406,7 @@ class SubscriptionService extends GetxService {
         if (purchase.status == PurchaseStatus.error) {
           _completePurchaseWithError(
             purchase.productID,
-            purchase.error?.message ?? 'The App Store purchase failed.',
+            purchase.error?.message ?? 'The $_storeName purchase failed.',
           );
           continue;
         }
@@ -430,12 +443,15 @@ class SubscriptionService extends GetxService {
 
     try {
       await _client.functions.invoke(
-        AppConfig.appleIapSyncFunctionName,
+        Platform.isAndroid
+            ? AppConfig.googlePlaySyncFunctionName
+            : AppConfig.appleIapSyncFunctionName,
         body: {
           'user_id': userId,
           'app_account_token': _appAccountTokenForUser(userId),
           'product_id': purchase.productID,
           'purchase_id': purchase.purchaseID,
+          'store': Platform.isAndroid ? 'google_play' : 'app_store',
           'status': purchase.status.name,
           'transaction_date': purchase.transactionDate,
           'verification_data': {
@@ -465,26 +481,57 @@ class SubscriptionService extends GetxService {
         .eq('user_id', userId)
         .maybeSingle();
 
-    final usage = await _client
-        .from(AppConfig.subscriptionUsageTable)
-        .select()
-        .eq('user_id', userId)
-        .eq('period_key', _usageKey(DateTime.now()))
-        .maybeSingle();
+    final testOverride = await _readTestAccountOverride(userId);
+    if (testOverride != null) {
+      final now = DateTime.now();
+      final plan = _planFromString('${testOverride['plan'] ?? 'yearly'}');
+      final renewalDate =
+          _dateFromString('${testOverride['expires_at'] ?? ''}') ??
+              now.add(const Duration(days: 365));
+      final startedAt = _dateFromString('${testOverride['created_at'] ?? ''}') ??
+          DateTime(now.year, now.month, now.day);
+      final usage = await _client
+          .from(AppConfig.subscriptionUsageTable)
+          .select()
+          .eq('user_id', userId)
+          .eq('period_key', _periodKeyFor(plan, startedAt, now))
+          .maybeSingle();
+      return SubscriptionStatusModel(
+        plan: plan,
+        startedAt: startedAt,
+        renewalDate: renewalDate,
+        nextRefillDate: renewalDate,
+        creditsUsed: (usage?['credits_used'] as num?)?.toInt() ?? 0,
+        profileLimit: (testOverride['profile_limit'] as num?)?.toInt() ??
+            _profileLimitForPlan(plan),
+        willCancelAtPeriodEnd: false,
+        creditLimitOverride: (testOverride['credit_limit'] as num?)?.toInt(),
+        cancelAt: renewalDate,
+      );
+    }
 
     if (membership == null) {
       final local = _readLocalStatus();
-      final remote = SubscriptionStatusModel(
+      final now = DateTime.now();
+      final usage = await _client
+          .from(AppConfig.subscriptionUsageTable)
+          .select()
+          .eq('user_id', userId)
+          .eq(
+            'period_key',
+            _periodKeyFor(SubscriptionPlan.free, local.startedAt, now),
+          )
+          .maybeSingle();
+      return SubscriptionStatusModel(
         plan: SubscriptionPlan.free,
         startedAt: local.startedAt,
         renewalDate: local.renewalDate,
         nextRefillDate: local.nextRefillDate,
-        aiUsed: (usage?['ai_used'] as num?)?.toInt() ?? local.aiUsed,
-        imageUsed: (usage?['image_used'] as num?)?.toInt() ?? local.imageUsed,
-        profileLimit: 1,
+        creditsUsed:
+            (usage?['credits_used'] as num?)?.toInt() ?? local.creditsUsed,
+        profileLimit: _profileLimitForPlan(SubscriptionPlan.free),
         willCancelAtPeriodEnd: false,
       );
-      return remote;
     }
 
     final plan = _planFromString('${membership['plan'] ?? 'free'}');
@@ -499,33 +546,82 @@ class SubscriptionService extends GetxService {
         renewalDate.isAfter(DateTime.now()) &&
         !{'expired', 'revoked', 'refunded'}.contains(statusValue);
 
-    final effectivePlan =
-        hasPremiumAccess ? plan : SubscriptionPlan.free;
-    final nextRefillDate = effectivePlan == SubscriptionPlan.free
-        ? DateTime(DateTime.now().year, DateTime.now().month + 1, 1)
+    final effectivePlan = hasPremiumAccess ? plan : SubscriptionPlan.free;
+    final now = DateTime.now();
+    // Once a paid plan lapses, the free-tier credit cycle is anchored to
+    // the day it lapsed (renewalDate), not a shared calendar boundary.
+    final nextRefillDate = effectivePlan == SubscriptionPlan.free && !hasPremiumAccess
+        ? DateTime(renewalDate.year, renewalDate.month + 1, renewalDate.day)
         : renewalDate;
+
+    final periodAnchor =
+        effectivePlan == SubscriptionPlan.free && !hasPremiumAccess
+            ? renewalDate
+            : startedAt;
+    final usage = await _client
+        .from(AppConfig.subscriptionUsageTable)
+        .select()
+        .eq('user_id', userId)
+        .eq('period_key', _periodKeyFor(effectivePlan, periodAnchor, now))
+        .maybeSingle();
 
     return SubscriptionStatusModel(
       plan: effectivePlan,
       startedAt: startedAt,
       renewalDate: renewalDate,
       nextRefillDate: nextRefillDate,
-      aiUsed: (usage?['ai_used'] as num?)?.toInt() ?? 0,
-      imageUsed: (usage?['image_used'] as num?)?.toInt() ?? 0,
-      profileLimit: effectivePlan == SubscriptionPlan.free ? 1 : null,
+      creditsUsed: (usage?['credits_used'] as num?)?.toInt() ?? 0,
+      profileLimit: _profileLimitForPlan(effectivePlan),
       willCancelAtPeriodEnd:
           membership['will_cancel_at_period_end'] as bool? ?? false,
       cancelAt: _dateFromString('${membership['cancel_at'] ?? ''}'),
     );
   }
 
+  Future<Map<String, dynamic>?> _readTestAccountOverride(String userId) async {
+    try {
+      final appUser = await _client
+          .from(AppConfig.appUsersTable)
+          .select('email')
+          .eq('app_user_id', userId)
+          .maybeSingle();
+      final email = '${appUser?['email'] ?? ''}'.trim().toLowerCase();
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+
+      var query = _client
+          .from(AppConfig.subscriptionTestAccountsTable)
+          .select()
+          .eq('is_active', true);
+
+      if (email.isNotEmpty) {
+        query = query.or('user_id.eq.$userId,email.eq.$email');
+      } else {
+        query = query.eq('user_id', userId);
+      }
+
+      final rows = await query
+          .or('expires_at.is.null,expires_at.gt.$nowIso')
+          .order('created_at', ascending: false)
+          .limit(1);
+      if (rows.isEmpty) {
+        return null;
+      }
+      return Map<String, dynamic>.from(rows.first as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _cacheStatus(SubscriptionStatusModel status) async {
     await _prefs.setString(_planKey, status.plan.name);
     await _prefs.setString(_startedAtKey, status.startedAt.toIso8601String());
-    await _prefs.setString(_renewalDateKey, status.renewalDate.toIso8601String());
-    await _prefs.setString(_usageMonthKey, _usageKey(DateTime.now()));
-    await _prefs.setInt(_aiUsedKey, status.aiUsed);
-    await _prefs.setInt(_imageUsedKey, status.imageUsed);
+    await _prefs.setString(
+        _renewalDateKey, status.renewalDate.toIso8601String());
+    await _prefs.setString(
+      _usagePeriodKey,
+      _periodKeyFor(status.plan, status.startedAt, DateTime.now()),
+    );
+    await _prefs.setInt(_creditsUsedKey, status.creditsUsed);
     await _prefs.setBool(_willCancelKey, status.willCancelAtPeriodEnd);
     if (status.cancelAt != null) {
       await _prefs.setString(_cancelAtKey, status.cancelAt!.toIso8601String());
@@ -554,33 +650,36 @@ class SubscriptionService extends GetxService {
     await _prefs.setString(_renewalDateKey, renewal.toIso8601String());
     await _prefs.remove(_cancelAtKey);
     await _prefs.setBool(_willCancelKey, false);
-    await _prefs.setString(_usageMonthKey, _usageKey(normalizedNow));
-    await _prefs.setInt(_aiUsedKey, 0);
-    await _prefs.setInt(_imageUsedKey, 0);
+    await _prefs.setString(
+      _usagePeriodKey,
+      _periodKeyFor(plan, normalizedNow, normalizedNow),
+    );
+    await _prefs.setInt(_creditsUsedKey, 0);
 
     return _readLocalStatus();
   }
 
   Future<void> _normalizeLocalState() async {
     final now = DateTime.now();
-    final currentUsageKey = _usageKey(now);
-    final storedUsageKey = _prefs.getString(_usageMonthKey);
-
-    if (storedUsageKey != currentUsageKey) {
-      await _prefs.setString(_usageMonthKey, currentUsageKey);
-      await _prefs.setInt(_aiUsedKey, 0);
-      await _prefs.setInt(_imageUsedKey, 0);
-    }
-
     final plan = _planFromString(_prefs.getString(_planKey));
+    final startedAt = _dateFromString(_prefs.getString(_startedAtKey)) ?? now;
     final renewalDate = _dateFromString(_prefs.getString(_renewalDateKey));
     final cancelAt = _dateFromString(_prefs.getString(_cancelAtKey));
     final willCancelAtPeriodEnd = _prefs.getBool(_willCancelKey) ?? false;
 
-    if (plan != SubscriptionPlan.free &&
-        renewalDate != null &&
-        !now.isBefore(renewalDate)) {
-      if (willCancelAtPeriodEnd || cancelAt != null) {
+    // Free plans reset on the calendar month; paid plans only reset when
+    // their billing cycle actually rolls over (handled below), not on an
+    // arbitrary calendar boundary that may not match their renewal date.
+    final currentPeriodKey = _periodKeyFor(plan, startedAt, now);
+    final storedPeriodKey = _prefs.getString(_usagePeriodKey);
+    if (storedPeriodKey != currentPeriodKey) {
+      await _prefs.setString(_usagePeriodKey, currentPeriodKey);
+      await _prefs.setInt(_creditsUsedKey, 0);
+    }
+
+    if (renewalDate != null && !now.isBefore(renewalDate)) {
+      if (plan != SubscriptionPlan.free &&
+          (willCancelAtPeriodEnd || cancelAt != null)) {
         await _resetLocalToFree(now);
         return;
       }
@@ -590,6 +689,12 @@ class SubscriptionService extends GetxService {
           : DateTime(renewalDate.year, renewalDate.month + 1, renewalDate.day);
       await _prefs.setString(_startedAtKey, renewalDate.toIso8601String());
       await _prefs.setString(_renewalDateKey, nextRenewal.toIso8601String());
+      // The billing cycle just rolled over — fresh credits for the new cycle.
+      await _prefs.setString(
+        _usagePeriodKey,
+        _periodKeyFor(plan, renewalDate, now),
+      );
+      await _prefs.setInt(_creditsUsedKey, 0);
     }
   }
 
@@ -605,9 +710,11 @@ class SubscriptionService extends GetxService {
     await _prefs.setString(_renewalDateKey, renewal.toIso8601String());
     await _prefs.remove(_cancelAtKey);
     await _prefs.setBool(_willCancelKey, false);
-    await _prefs.setString(_usageMonthKey, _usageKey(normalizedNow));
-    await _prefs.setInt(_aiUsedKey, 0);
-    await _prefs.setInt(_imageUsedKey, 0);
+    await _prefs.setString(
+      _usagePeriodKey,
+      _periodKeyFor(SubscriptionPlan.free, normalizedNow, normalizedNow),
+    );
+    await _prefs.setInt(_creditsUsedKey, 0);
   }
 
   SubscriptionStatusModel _readLocalStatus() {
@@ -616,28 +723,22 @@ class SubscriptionService extends GetxService {
     final plan = _planFromString(_prefs.getString(_planKey));
     final startedAt =
         _dateFromString(_prefs.getString(_startedAtKey)) ?? normalizedNow;
-    final renewalDate =
-        _dateFromString(_prefs.getString(_renewalDateKey)) ??
-            DateTime(
-              normalizedNow.year,
-              normalizedNow.month + 1,
-              normalizedNow.day,
-            );
-
-    final nextRefillDate = DateTime(
-      normalizedNow.year,
-      normalizedNow.month + 1,
-      1,
-    );
+    final renewalDate = _dateFromString(_prefs.getString(_renewalDateKey)) ??
+        DateTime(
+          normalizedNow.year,
+          normalizedNow.month + 1,
+          normalizedNow.day,
+        );
 
     return SubscriptionStatusModel(
       plan: plan,
       startedAt: startedAt,
       renewalDate: renewalDate,
-      nextRefillDate: nextRefillDate,
-      aiUsed: _prefs.getInt(_aiUsedKey) ?? 0,
-      imageUsed: _prefs.getInt(_imageUsedKey) ?? 0,
-      profileLimit: plan == SubscriptionPlan.free ? 1 : null,
+      // Free plan's "renewal" IS its credit refill — anchored to signup
+      // day, same as paid plans, not a shared calendar boundary.
+      nextRefillDate: renewalDate,
+      creditsUsed: _prefs.getInt(_creditsUsedKey) ?? 0,
+      profileLimit: _profileLimitForPlan(plan),
       willCancelAtPeriodEnd: _prefs.getBool(_willCancelKey) ?? false,
       cancelAt: _dateFromString(_prefs.getString(_cancelAtKey)),
     );
@@ -670,23 +771,44 @@ class SubscriptionService extends GetxService {
   }
 
   SubscriptionPlan _planFromProductId(String productId) {
-    if (productId == AppConfig.monthlySubscriptionProductId) {
+    if (productId == AppConfig.monthlyOfferProductId ||
+        productId == AppConfig.monthlyOriginalProductId ||
+        productId == AppConfig.legacyMonthlySubscriptionProductId ||
+        productId == 'imh_1m') {
       return SubscriptionPlan.monthly;
     }
-    if (productId == AppConfig.yearlySubscriptionProductId) {
+    if (productId == AppConfig.yearlyOfferProductId ||
+        productId == AppConfig.yearlyOriginalProductId ||
+        productId == AppConfig.legacyYearlySubscriptionProductId ||
+        productId == 'imh_12m') {
       return SubscriptionPlan.yearly;
     }
     return SubscriptionPlan.free;
   }
 
+  int _profileLimitForPlan(SubscriptionPlan plan) {
+    switch (plan) {
+      case SubscriptionPlan.free:
+        return 2;
+      case SubscriptionPlan.monthly:
+      case SubscriptionPlan.yearly:
+        return 4;
+    }
+  }
+
   String _productIdForPlan(SubscriptionPlan plan) {
+    final offerActive = _remoteConfig.isOfferActive.value;
     switch (plan) {
       case SubscriptionPlan.monthly:
-        return AppConfig.monthlySubscriptionProductId;
+        return offerActive
+            ? AppConfig.monthlyOfferProductId
+            : AppConfig.monthlyOriginalProductId;
       case SubscriptionPlan.yearly:
-        return AppConfig.yearlySubscriptionProductId;
+        return offerActive
+            ? AppConfig.yearlyOfferProductId
+            : AppConfig.yearlyOriginalProductId;
       case SubscriptionPlan.free:
-        throw Exception('Free plan does not have an App Store product.');
+        throw Exception('Free plan does not have a store product.');
     }
   }
 
@@ -709,15 +831,27 @@ class SubscriptionService extends GetxService {
     return DateTime.tryParse(value);
   }
 
-  String _usageKey(DateTime value) =>
-      '${value.year}-${value.month.toString().padLeft(2, '0')}';
+  /// Every plan — free included — is anchored to its own cycle start date
+  /// (signup day for free, purchase/renewal day for paid), not a shared
+  /// calendar boundary. A calendar-month reset would give a user who signs
+  /// up on the 26th only a few days of credits before their first "renewal".
+  String _periodKeyFor(
+    SubscriptionPlan plan,
+    DateTime startedAt,
+    DateTime now,
+  ) {
+    return 'cycle-${startedAt.year}-'
+        '${startedAt.month.toString().padLeft(2, '0')}-'
+        '${startedAt.day.toString().padLeft(2, '0')}';
+  }
 
   String _appAccountTokenForUser(String userId) {
     final digest = sha1.convert(utf8.encode(userId)).bytes;
     final bytes = List<int>.from(digest.take(16));
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    final hex =
+        bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
     return '${hex.substring(0, 8)}-'
         '${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-'

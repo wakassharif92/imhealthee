@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/services/session_service.dart';
+import '../../../core/services/hydration_environment_service.dart';
+import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_loader.dart';
 import '../../../data/models/account_profile_model.dart';
+import '../../../data/models/nutrition_targets_model.dart';
 import '../controllers/profile_controller.dart';
+import 'notification_settings_view.dart';
 
 class ProfileView extends GetView<ProfileController> {
   const ProfileView({Key? key}) : super(key: key);
@@ -21,6 +25,13 @@ class ProfileView extends GetView<ProfileController> {
           if (controller.isLoading.value) return const AppLoader();
           final user = controller.user.value;
           if (user == null) return const SizedBox.shrink();
+          final activeProfile = controller.activeProfile ?? user.profiles.first;
+          final hydrationEnvironment = Get.find<HydrationEnvironmentService>();
+          final nutritionTargets = NutritionTargetsCalculator.forProfile(
+            activeProfile,
+            locationClimateAdjustmentMlPerKg:
+                hydrationEnvironment.waterAdjustmentMlPerKg,
+          );
 
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -79,7 +90,7 @@ class ProfileView extends GetView<ProfileController> {
                   title: const Text('Personal details'),
                   subtitle: Text(
                     _personalDetailsSummary(
-                      controller.activeProfile ?? user.profiles.first,
+                      activeProfile,
                     ),
                   ),
                   trailing:
@@ -88,6 +99,10 @@ class ProfileView extends GetView<ProfileController> {
                 ),
               ),
               const SizedBox(height: 12),
+              if (nutritionTargets != null) ...[
+                _ProfileNutritionTargetsCard(targets: nutritionTargets),
+                const SizedBox(height: 12),
+              ],
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.swap_horiz_rounded),
@@ -212,6 +227,21 @@ class ProfileView extends GetView<ProfileController> {
               ),
               const SizedBox(height: 12),
               Card(
+                child: ListTile(
+                  leading: const Icon(Icons.notifications_outlined),
+                  title: const Text('Notifications'),
+                  subtitle: const Text(
+                    'Manage medicine, routine and meal plan reminders.',
+                  ),
+                  trailing: const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 16,
+                  ),
+                  onTap: () => Get.to(() => const NotificationSettingsView()),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
                 child: Obx(
                   () => SwitchListTile(
                     value: controller.themeService.isDarkMode,
@@ -227,6 +257,21 @@ class ProfileView extends GetView<ProfileController> {
                           ? Icons.dark_mode_outlined
                           : Icons.light_mode_outlined,
                     ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Obx(
+                  () => SwitchListTile(
+                    value: controller.developerGalleryService.enabled.value,
+                    onChanged: controller.toggleDeveloperGallery,
+                    title: const Text('Developer Gallery'),
+                    subtitle: const Text(
+                      'Open straight into a screenshot gallery of every '
+                      'core screen with mock data, on every launch.',
+                    ),
+                    secondary: const Icon(Icons.photo_camera_outlined),
                   ),
                 ),
               ),
@@ -267,12 +312,116 @@ class ProfileView extends GetView<ProfileController> {
                 child: ListTile(
                   leading: const Icon(Icons.logout),
                   title: const Text('Log out'),
-                  onTap: controller.confirmLogout,
+                  trailing: controller.isLoggingOut.value
+                      ? const ButtonLoadingIndicator(
+                          color: Color(0xFF3D5308),
+                        )
+                      : null,
+                  onTap: controller.isLoggingOut.value
+                      ? null
+                      : controller.confirmLogout,
                 ),
               ),
             ],
           );
         }),
+      ),
+    );
+  }
+}
+
+class _ProfileNutritionTargetsCard extends StatelessWidget {
+  const _ProfileNutritionTargetsCard({required this.targets});
+
+  final NutritionTargetsModel targets;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.monitor_heart_outlined, color: colors.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Daily nutrition targets',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                _TargetChip(label: 'Age', value: '${targets.age}'),
+                _TargetChip(
+                  label: 'Calories',
+                  value: '${targets.caloriesKcal} kcal',
+                ),
+                _TargetChip(
+                  label: 'Protein',
+                  value: '${targets.proteinGrams} g',
+                ),
+                _TargetChip(label: 'Carbs', value: '${targets.carbsGrams} g'),
+                _TargetChip(label: 'Fat', value: '${targets.fatGrams} g'),
+                _TargetChip(label: 'Water', value: targets.waterLabel),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TargetChip extends StatelessWidget {
+  const _TargetChip({
+    required this.label,
+    required this.value,
+  });
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w800,
+                ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ],
       ),
     );
   }

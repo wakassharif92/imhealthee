@@ -27,11 +27,99 @@ class FoodRepository {
         id: 'food-${DateTime.now().millisecondsSinceEpoch}',
         userId: userId,
         profileId: profileId,
+        entryType: FoodEntryType.food,
         text: text,
         imageUrl: imageUrl,
         createdAt: createdAt ?? DateTime.now(),
         visibility: visibility,
       ),
+    );
+  }
+
+  Future<FoodEntryModel> addDrink({
+    required String userId,
+    required String profileId,
+    required String drinkName,
+    required int amountMl,
+    required List<String> tags,
+    String? note,
+    String visibility = AppConstants.visibilityPrivate,
+    DateTime? createdAt,
+  }) {
+    final amountText = amountMl >= 1000
+        ? '${(amountMl / 1000).toStringAsFixed(amountMl % 1000 == 0 ? 0 : 1)} L'
+        : '$amountMl ml';
+    return _provider.addFoodEntry(
+      FoodEntryModel(
+        id: 'drink-${DateTime.now().millisecondsSinceEpoch}',
+        userId: userId,
+        profileId: profileId,
+        entryType: FoodEntryType.drink,
+        text: '$drinkName - $amountText',
+        imageUrl: null,
+        drinkName: drinkName,
+        drinkAmountMl: amountMl,
+        drinkTags: tags,
+        drinkNote: note,
+        createdAt: createdAt ?? DateTime.now(),
+        visibility: visibility,
+      ),
+    );
+  }
+
+  Future<FoodEntryModel> updateFood({
+    required String entryId,
+    required String text,
+    String? imageUrl,
+    required DateTime createdAt,
+    required bool clearNutrition,
+  }) {
+    return _provider.updateFoodEntry(
+      entryId: entryId,
+      text: text,
+      imageUrl: imageUrl,
+      createdAt: createdAt,
+      clearNutrition: clearNutrition,
+    );
+  }
+
+  Future<FoodEntryModel> updateDrink({
+    required String entryId,
+    required String drinkName,
+    required int amountMl,
+    required List<String> tags,
+    String? note,
+    required DateTime createdAt,
+    required bool clearNutrition,
+  }) {
+    final amountText = amountMl >= 1000
+        ? '${(amountMl / 1000).toStringAsFixed(amountMl % 1000 == 0 ? 0 : 1)} L'
+        : '$amountMl ml';
+    return _provider.updateFoodEntry(
+      entryId: entryId,
+      text: '$drinkName - $amountText',
+      drinkName: drinkName,
+      drinkAmountMl: amountMl,
+      drinkTags: tags,
+      drinkNote: note,
+      createdAt: createdAt,
+      clearNutrition: clearNutrition,
+    );
+  }
+
+  Future<FoodEntryModel> updateNutrition({
+    required String entryId,
+    required int caloriesKcal,
+    required int proteinGrams,
+    required int carbsGrams,
+    required int fatGrams,
+  }) {
+    return _provider.updateNutrition(
+      entryId: entryId,
+      caloriesKcal: caloriesKcal,
+      proteinGrams: proteinGrams,
+      carbsGrams: carbsGrams,
+      fatGrams: fatGrams,
     );
   }
 

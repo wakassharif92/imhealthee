@@ -96,6 +96,7 @@ class UserModel {
   }
 
   UserModel copyWith({
+    String? id,
     String? name,
     bool? isPublic,
     List<AccountProfileModel>? profiles,
@@ -111,7 +112,7 @@ class UserModel {
     bool? hasCompletedOnboarding,
   }) {
     return UserModel(
-      id: id,
+      id: id ?? this.id,
       name: name ?? this.name,
       email: email,
       isPublic: isPublic ?? this.isPublic,

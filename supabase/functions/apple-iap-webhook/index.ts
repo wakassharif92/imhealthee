@@ -55,12 +55,7 @@ Deno.serve(async (request) => {
       });
     }
 
-    const plan =
-      productId === "imh_1m"
-        ? "monthly"
-        : productId === "imh_12m"
-          ? "yearly"
-          : "free";
+    const plan = planFromProductId(productId);
     const renewalDate = toIsoDate(transaction.expiresDate);
     const purchaseDate =
       toIsoDate(transaction.purchaseDate) ?? new Date().toISOString();
@@ -305,6 +300,23 @@ function mapNotificationStatus(
       };
     default:
       return { status: "active", cancelAtPeriodEnd: false, cancelAt: null };
+  }
+}
+
+function planFromProductId(productId: string): "free" | "monthly" | "yearly" {
+  switch (productId) {
+    case "imh_monthly_offer":
+    case "imh_monthly_original":
+    case "imh_family_monthly":
+    case "imh_1m":
+      return "monthly";
+    case "imh_annual_offer":
+    case "imh_annual_original":
+    case "imh_family_annual":
+    case "imh_12m":
+      return "yearly";
+    default:
+      return "free";
   }
 }
 

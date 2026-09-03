@@ -13,13 +13,20 @@ class StepRepository {
     return _provider.fetchStepLogs(userId: userId, profileId: profileId);
   }
 
+  Future<List<StepEntryModel>> getStoredStepLogs({
+    required String userId,
+    required String profileId,
+  }) {
+    return _provider.fetchStoredStepLogs(userId: userId, profileId: profileId);
+  }
+
   Future<List<StepEntryModel>> getStepLogsInRange({
     required String userId,
     required String profileId,
     required DateTime from,
     required DateTime to,
   }) async {
-    final logs = await getStepLogs(userId: userId, profileId: profileId);
+    final logs = await getStoredStepLogs(userId: userId, profileId: profileId);
     final start = DateTime(from.year, from.month, from.day);
     final end = DateTime(to.year, to.month, to.day, 23, 59, 59, 999);
 

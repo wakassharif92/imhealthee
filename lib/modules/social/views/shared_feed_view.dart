@@ -8,15 +8,20 @@ import '../../../core/widgets/hero_page_title.dart';
 import '../../../data/models/social_feed_item.dart';
 import '../controllers/social_controller.dart';
 import 'connections_view.dart';
+import 'your_profiles_view.dart';
 
 class SharedFeedView extends GetView<SocialController> {
-  const SharedFeedView({Key? key}) : super(key: key);
+  const SharedFeedView({Key? key, this.initialTabIndex = 0}) : super(key: key);
+
+  /// 0 = Your Profiles, 1 = Feed, 2 = People, 3 = Rank.
+  final int initialTabIndex;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return DefaultTabController(
-      length: 3,
+      length: 4,
+      initialIndex: initialTabIndex,
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: Obx(() {
@@ -38,6 +43,7 @@ class SharedFeedView extends GetView<SocialController> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   child: Container(
+                    width: double.infinity,
                     decoration: BoxDecoration(
                       color: colors.surface.withValues(alpha: 0.82),
                       borderRadius: BorderRadius.circular(999),
@@ -46,49 +52,76 @@ class SharedFeedView extends GetView<SocialController> {
                     child: const TabBar(
                       dividerColor: Colors.transparent,
                       indicatorSize: TabBarIndicatorSize.tab,
-                      labelPadding: EdgeInsets.zero,
+                      labelPadding: EdgeInsets.symmetric(horizontal: 6),
                       indicator: BoxDecoration(
                         color: Color(0xFF3D5308),
                         borderRadius: BorderRadius.all(Radius.circular(999)),
                       ),
                       padding: EdgeInsets.all(4),
+                      isScrollable: true,
+                      tabAlignment: TabAlignment.start,
                       tabs: [
                         Tab(
                           child: SizedBox(
                             height: 52,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.dynamic_feed_outlined, size: 18),
-                                SizedBox(width: 8),
-                                Text('Feed'),
-                              ],
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 14),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.diversity_3_outlined, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Your Profiles'),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                         Tab(
                           child: SizedBox(
                             height: 52,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.people_outline, size: 18),
-                                SizedBox(width: 8),
-                                Text('People'),
-                              ],
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 14),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.dynamic_feed_outlined, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Feed'),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                         Tab(
                           child: SizedBox(
                             height: 52,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.leaderboard_outlined, size: 18),
-                                SizedBox(width: 8),
-                                Text('Rank'),
-                              ],
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 14),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.people_outline, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('People'),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Tab(
+                          child: SizedBox(
+                            height: 52,
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 14),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.leaderboard_outlined, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Rank'),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -99,6 +132,7 @@ class SharedFeedView extends GetView<SocialController> {
                 Expanded(
                   child: TabBarView(
                     children: [
+                      const YourProfilesView(),
                       _Feed(controller: controller),
                       RefreshIndicator(
                         onRefresh: controller.loadSocial,
@@ -212,7 +246,7 @@ class _FeedTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final logText = (item.entry.text ?? '').trim();
+    final logText = item.entry.displayText;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -263,7 +297,9 @@ class _FeedTile extends StatelessWidget {
                   logText.isEmpty
                       ? (_hasImage
                           ? 'Added a photo food log'
-                          : 'Added a food log')
+                          : item.entry.isDrink
+                              ? 'Added a drink log'
+                              : 'Added a food log')
                       : logText,
                   style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                         height: 1.35,
@@ -391,6 +427,7 @@ class _RankView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return RefreshIndicator(
       onRefresh: controller.loadRankings,
       child: ListView(
@@ -399,19 +436,62 @@ class _RankView extends StatelessWidget {
         children: [
           const SizedBox(height: 16),
           Text(
-            'Circle steps rank',
+            'Circle rank',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
           ),
           const SizedBox(height: 8),
           Text(
-            'See which connected user has taken the most steps this week.',
+            'See how your profiles and your connections compare this week.',
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                   height: 1.35,
                 ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          Obx(
+            () => SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: SocialController.rankMetrics.map((metric) {
+                  final selected = controller.selectedRankMetric.value == metric;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(controller.rankMetricLabel(metric)),
+                      selected: selected,
+                      onSelected: (_) => controller.setRankMetric(metric),
+                      selectedColor: Theme.of(context).colorScheme.primary,
+                      labelStyle: TextStyle(
+                        color: selected
+                            ? Theme.of(context).colorScheme.onPrimary
+                            : Theme.of(context).colorScheme.onSurface,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Obx(() {
+            if (!controller.isRankMetricSelfOnly(
+              controller.selectedRankMetric.value,
+            )) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                'Meal plan and routine adherence are private, so this only ranks your own profiles.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+              ),
+            );
+          }),
+          const SizedBox(height: 10),
           Obx(() {
             if (controller.isLoadingRank.value &&
                 controller.rankItems.isEmpty) {
@@ -425,7 +505,7 @@ class _RankView extends StatelessWidget {
               return const EmptyState(
                 title: 'No ranks yet',
                 message:
-                    'Add more food logs or steps so Atom AI can rank profiles here.',
+                    'Add more food logs, steps, or plans so AI can rank profiles here.',
                 icon: Icons.leaderboard_outlined,
               );
             }

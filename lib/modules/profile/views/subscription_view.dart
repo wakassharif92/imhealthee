@@ -1,11 +1,13 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/services/remote_config_service.dart';
 import '../../../core/widgets/app_gradient_background.dart';
+import '../../../core/widgets/limited_time_offer_banner.dart';
+import '../../../core/widgets/skeleton_box.dart';
 import '../../../data/models/subscription_status_model.dart';
 import '../controllers/subscription_controller.dart';
 
@@ -53,7 +55,7 @@ class SubscriptionView extends GetView<SubscriptionController> {
                             ? 'Free plan'
                             : status.plan == SubscriptionPlan.monthly
                                 ? 'Monthly plan'
-                                : 'Yearly plan',
+                                : 'Annual plan',
                       ),
                       const SizedBox(height: 22),
                       Text(
@@ -68,8 +70,8 @@ class SubscriptionView extends GetView<SubscriptionController> {
                         status.plan == SubscriptionPlan.free
                             ? 'Free'
                             : status.plan == SubscriptionPlan.monthly
-                                ? 'Pro Monthly'
-                                : 'Pro Yearly',
+                                ? 'Family Monthly'
+                                : 'Family Annual',
                         style: textTheme.titleLarge?.copyWith(
                           fontWeight: FontWeight.w700,
                           color: colors.onSurface,
@@ -156,18 +158,12 @@ class SubscriptionView extends GetView<SubscriptionController> {
                       ),
                       const SizedBox(height: 24),
                       _TokenRow(
-                        label: 'Food image scans',
-                        value: '${status.remainingImages} left',
-                      ),
-                      _TokenRow(
-                        label: 'AI insights',
-                        value: '${status.remainingAi} left',
+                        label: 'AI credits',
+                        value: '${status.remainingCredits} left',
                       ),
                       _TokenRow(
                         label: 'Profiles',
-                        value: status.profileLimit == null
-                            ? 'Unlimited'
-                            : '${status.profileLimit} left',
+                        value: controller.profileUsageLabel(),
                       ),
                       _TokenRow(
                         label:
@@ -214,9 +210,7 @@ class PlanDetailsView extends GetView<SubscriptionController> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
-    final storeName = defaultTargetPlatform == TargetPlatform.iOS
-        ? 'App Store'
-        : 'Google Play';
+    final storeName = controller.storeName;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -228,6 +222,8 @@ class PlanDetailsView extends GetView<SubscriptionController> {
             if (status == null) {
               return const Center(child: CircularProgressIndicator());
             }
+            final remoteConfig = Get.find<RemoteConfigService>();
+            final offerActive = remoteConfig.isOfferActive.value;
 
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
@@ -254,27 +250,36 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                   ),
                 ),
                 const SizedBox(height: 18),
+                if (offerActive) const LimitedTimeOfferBanner(),
                 _PlanChoiceCard(
                   isSelected:
                       controller.selectedPlan.value == SubscriptionPlan.monthly,
                   badge: 'Monthly flexibility',
-                  title: 'Pro Monthly',
-                  price: 'Rs1300',
-                  subtitle: 'Flexible month-to-month access',
+                  title: 'Family Monthly',
+                  price: controller.planPriceLabel(SubscriptionPlan.monthly),
+                  originalPrice: offerActive
+                      ? controller.originalPriceLabel(SubscriptionPlan.monthly)
+                      : null,
+                  offerBadgeLabel: remoteConfig.offerBadgeLabel.value,
+                  subtitle: 'Launch offer for up to 4 family profiles',
                   renewLabel: 'Auto-renews every month',
-                  footer: '500 AI insights · 100 scans · unlimited profiles',
+                  footer: '600 AI credits/mo · 4 profiles',
                   onTap: () => controller.selectPlan(SubscriptionPlan.monthly),
                 ),
                 const SizedBox(height: 14),
                 _PlanChoiceCard(
                   isSelected:
                       controller.selectedPlan.value == SubscriptionPlan.yearly,
-                  badge: 'Save 37%',
-                  title: 'Pro Yearly',
-                  price: 'Rs9900',
-                  subtitle: 'Best value for power users',
+                  badge: 'Best launch value',
+                  title: 'Family Annual',
+                  price: controller.planPriceLabel(SubscriptionPlan.yearly),
+                  originalPrice: offerActive
+                      ? controller.originalPriceLabel(SubscriptionPlan.yearly)
+                      : null,
+                  offerBadgeLabel: remoteConfig.offerBadgeLabel.value,
+                  subtitle: 'Lower yearly price for families',
                   renewLabel: 'Auto-renews every 12 months',
-                  footer: 'Only Rs9900 / year',
+                  footer: '800 AI credits/mo · 4 profiles',
                   onTap: () => controller.selectPlan(SubscriptionPlan.yearly),
                 ),
                 const SizedBox(height: 18),
@@ -284,7 +289,7 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'App Store availability',
+                          '$storeName availability',
                           style: textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                             color: colors.onSurface,
@@ -314,11 +319,37 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        'Free is designed for lighter use. Pro Monthly and Pro Yearly raise the ceiling substantially.',
+                        'Free is designed for lighter use. Family Monthly and Family Annual raise the ceiling for family tracking.',
                         style: textTheme.bodyMedium?.copyWith(height: 1.45),
                       ),
                       const SizedBox(height: 18),
-                      const _LimitsTable(),
+                      const LimitsTable(),
+                      const SizedBox(height: 14),
+                      const _NoteText(
+                        'AI credits renew every month on every plan — on Family Annual, your 800 credits reset monthly, not once for the whole year.',
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                _SimpleCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Where credits go',
+                        style: textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Every AI action costs a small number of credits depending on how much work it takes.',
+                        style: textTheme.bodyMedium?.copyWith(height: 1.45),
+                      ),
+                      const SizedBox(height: 18),
+                      const CreditUsageTable(),
                     ],
                   ),
                 ),
@@ -336,7 +367,7 @@ class PlanDetailsView extends GetView<SubscriptionController> {
                       ),
                       const SizedBox(height: 16),
                       const _NoteText(
-                        'Free accounts can keep using the app within the free monthly limits. Upgrade to Pro anytime for higher usage limits.',
+                        'Free accounts can keep using the app within the free monthly limits. Upgrade to Family anytime for higher usage and more profiles.',
                       ),
                       const SizedBox(height: 14),
                       _NoteText(
@@ -616,6 +647,8 @@ class _PlanChoiceCard extends StatelessWidget {
     required this.badge,
     required this.title,
     required this.price,
+    this.originalPrice,
+    this.offerBadgeLabel,
     required this.subtitle,
     required this.renewLabel,
     required this.footer,
@@ -625,7 +658,9 @@ class _PlanChoiceCard extends StatelessWidget {
   final bool isSelected;
   final String badge;
   final String title;
-  final String price;
+  final String? price;
+  final String? originalPrice;
+  final String? offerBadgeLabel;
   final String subtitle;
   final String renewLabel;
   final String footer;
@@ -719,13 +754,59 @@ class _PlanChoiceCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Text(
-                          price,
-                          style: textTheme.titleLarge?.copyWith(
-                            color: foreground,
-                            fontWeight: FontWeight.w700,
+                        if (price == null)
+                          SkeletonBox(width: 84, height: 24, color: foreground)
+                        else ...[
+                          if (originalPrice != null &&
+                              originalPrice!.isNotEmpty) ...[
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  originalPrice!,
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    color: foreground.withValues(alpha: 0.6),
+                                    decoration: TextDecoration.lineThrough,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (offerBadgeLabel != null &&
+                                    offerBadgeLabel!.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? Colors.white.withValues(alpha: 0.22)
+                                          : colors.error.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      offerBadgeLabel!,
+                                      style: TextStyle(
+                                        color:
+                                            isSelected ? Colors.white : colors.error,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 10,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                          ],
+                          Text(
+                            price!,
+                            style: textTheme.titleLarge?.copyWith(
+                              color: foreground,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ),
+                        ],
                         const SizedBox(height: 16),
                         Text(
                           renewLabel,
@@ -770,8 +851,8 @@ class _PlanChoiceCard extends StatelessWidget {
   }
 }
 
-class _LimitsTable extends StatelessWidget {
-  const _LimitsTable();
+class LimitsTable extends StatelessWidget {
+  const LimitsTable({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -785,26 +866,19 @@ class _LimitsTable extends StatelessWidget {
       ),
       child: const Column(
         children: [
-          _LimitsHeaderRow(),
-          _LimitValueRow(
-            label: 'AI insights',
-            free: '5',
-            monthly: '500',
-            yearly: '500',
+          LimitsHeaderRow(),
+          LimitValueRow(
+            label: 'AI credits',
+            free: '30',
+            monthly: '600',
+            yearly: '800',
             highlightYearly: true,
           ),
-          _LimitValueRow(
-            label: 'Food image scans',
-            free: '3',
-            monthly: '100',
-            yearly: '100',
-            highlightYearly: true,
-          ),
-          _LimitValueRow(
+          LimitValueRow(
             label: 'Profiles',
-            free: '1',
-            monthly: '∞',
-            yearly: '∞',
+            free: '2',
+            monthly: '4',
+            yearly: '4',
             highlightYearly: true,
           ),
         ],
@@ -813,8 +887,8 @@ class _LimitsTable extends StatelessWidget {
   }
 }
 
-class _LimitsHeaderRow extends StatelessWidget {
-  const _LimitsHeaderRow();
+class LimitsHeaderRow extends StatelessWidget {
+  const LimitsHeaderRow({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -859,7 +933,7 @@ class _LimitsHeaderRow extends StatelessWidget {
           Expanded(
             child: Center(
               child: Text(
-                'Yearly',
+                'Annual',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       color: muted,
                       fontWeight: FontWeight.w700,
@@ -873,8 +947,9 @@ class _LimitsHeaderRow extends StatelessWidget {
   }
 }
 
-class _LimitValueRow extends StatelessWidget {
-  const _LimitValueRow({
+class LimitValueRow extends StatelessWidget {
+  const LimitValueRow({
+    super.key,
     required this.label,
     required this.free,
     required this.monthly,
@@ -920,6 +995,135 @@ class _LimitValueRow extends StatelessWidget {
                       highlightYearly ? FontWeight.w800 : FontWeight.w500,
                 ),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Per-action AI credit costs, matching `AiCreditCost.light/standard/heavy`
+/// in `app_constants.dart` — kept in sync manually since these are just
+/// display copy, not read from the constants directly.
+class CreditUsageTable extends StatelessWidget {
+  const CreditUsageTable({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(
+          color: Colors.black.withValues(alpha: 0.12),
+        ),
+      ),
+      child: const Column(
+        children: [
+          CreditUsageRow(
+            icon: Icons.auto_awesome_rounded,
+            label: 'Daily insight',
+            credits: 2,
+          ),
+          CreditUsageRow(
+            icon: Icons.compare_arrows_rounded,
+            label: 'Compare periods',
+            credits: 1,
+          ),
+          CreditUsageRow(
+            icon: Icons.calendar_month_outlined,
+            label: 'Meal plan review',
+            credits: 1,
+          ),
+          CreditUsageRow(
+            icon: Icons.event_repeat_rounded,
+            label: 'Routine plan review',
+            credits: 1,
+          ),
+          CreditUsageRow(
+            icon: Icons.restaurant_menu_rounded,
+            label: 'Food entry insight (text)',
+            credits: 2,
+          ),
+          CreditUsageRow(
+            icon: Icons.fact_check_outlined,
+            label: "Check today's meals",
+            credits: 2,
+          ),
+          CreditUsageRow(
+            icon: Icons.favorite_border_rounded,
+            label: 'Emotion support',
+            credits: 2,
+          ),
+          CreditUsageRow(
+            icon: Icons.science_outlined,
+            label: 'Bulk nutrition calculation',
+            credits: 2,
+          ),
+          CreditUsageRow(
+            icon: Icons.camera_alt_outlined,
+            label: 'Food photo scan',
+            credits: 3,
+            isLast: true,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class CreditUsageRow extends StatelessWidget {
+  const CreditUsageRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.credits,
+    this.isLast = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final int credits;
+  final bool isLast;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        border: isLast
+            ? null
+            : Border(
+                bottom: BorderSide(color: Colors.black.withValues(alpha: 0.08)),
+              ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: colors.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurface,
+                    fontWeight: FontWeight.w500,
+                  ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: colors.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              credits == 1 ? '1 credit' : '$credits credits',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
             ),
           ),
         ],

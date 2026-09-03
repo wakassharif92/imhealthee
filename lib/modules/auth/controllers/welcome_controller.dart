@@ -9,8 +9,9 @@ class WelcomeController extends GetxController {
 
   final pageController = PageController();
   final currentPage = 0.obs;
+  int totalPages = 1;
 
-  bool get isLastPage => currentPage.value == 2;
+  bool get isLastPage => currentPage.value >= totalPages - 1;
 
   void onPageChanged(int index) {
     currentPage.value = index;

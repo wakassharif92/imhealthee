@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/services/remote_config_service.dart';
+import '../../../core/widgets/limited_time_offer_banner.dart';
+import '../../../core/widgets/skeleton_box.dart';
 import '../../../data/models/subscription_status_model.dart';
 import '../controllers/subscription_controller.dart';
-import 'subscription_view.dart';
+import 'subscription_view.dart' show LimitsTable, PlanDetailsView;
 
 class OfferModalView extends GetView<SubscriptionController> {
   const OfferModalView({super.key});
@@ -21,6 +24,8 @@ class OfferModalView extends GetView<SubscriptionController> {
           final status = controller.status.value;
           final isLoading = controller.isLoading.value || status == null;
           final selectedPlan = controller.selectedPlan.value;
+          final remoteConfig = Get.find<RemoteConfigService>();
+          final offerActive = remoteConfig.isOfferActive.value;
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
@@ -29,7 +34,7 @@ class OfferModalView extends GetView<SubscriptionController> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Unlock IMHealthee Premium',
+                      'Unlock IMHealthee Family',
                       style: textTheme.headlineMedium?.copyWith(
                         color: colors.onSurface,
                         fontWeight: FontWeight.w700,
@@ -45,48 +50,14 @@ class OfferModalView extends GetView<SubscriptionController> {
               ),
               const SizedBox(height: 12),
               Text(
-                '50% is off now. Upgrade for more AI insights, more food scans, and unlimited profiles.',
+                'Upgrade for more AI credits and up to 4 family profiles.',
                 style: textTheme.bodyLarge?.copyWith(
                   color: colors.onSurface.withValues(alpha: 0.82),
                   height: 1.45,
                 ),
               ),
-              const SizedBox(height: 24),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.96),
-                  borderRadius: BorderRadius.circular(28),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _badge(
-                      context,
-                      label: '50% off now',
-                      isLight: true,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Premium includes',
-                      style: textTheme.titleLarge?.copyWith(
-                        color: colors.onPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      '500 AI insights each month\n100 food image scans each month\nUnlimited profiles for your family',
-                      style: textTheme.bodyLarge?.copyWith(
-                        color: colors.onPrimary.withValues(alpha: 0.92),
-                        height: 1.5,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
               const SizedBox(height: 20),
+              if (offerActive) const LimitedTimeOfferBanner(),
               Row(
                 children: [
                   Expanded(
@@ -94,8 +65,15 @@ class OfferModalView extends GetView<SubscriptionController> {
                       context,
                       isSelected: selectedPlan == SubscriptionPlan.monthly,
                       badge: 'Flexible',
-                      title: 'Pro Monthly',
-                      price: 'PKR 1,300',
+                      title: 'Family Monthly',
+                      price:
+                          controller.planPriceLabel(SubscriptionPlan.monthly),
+                      originalPrice: offerActive
+                          ? controller.originalPriceLabel(
+                              SubscriptionPlan.monthly,
+                            )
+                          : null,
+                      offerBadgeLabel: remoteConfig.offerBadgeLabel.value,
                       subtitle: 'Billed every month',
                       onTap: isLoading
                           ? null
@@ -110,8 +88,14 @@ class OfferModalView extends GetView<SubscriptionController> {
                       context,
                       isSelected: selectedPlan == SubscriptionPlan.yearly,
                       badge: 'Best value',
-                      title: 'Pro Yearly',
-                      price: 'PKR 9,900',
+                      title: 'Family Annual',
+                      price: controller.planPriceLabel(SubscriptionPlan.yearly),
+                      originalPrice: offerActive
+                          ? controller.originalPriceLabel(
+                              SubscriptionPlan.yearly,
+                            )
+                          : null,
+                      offerBadgeLabel: remoteConfig.offerBadgeLabel.value,
                       subtitle: 'Billed every 12 months',
                       onTap: isLoading
                           ? null
@@ -144,9 +128,14 @@ class OfferModalView extends GetView<SubscriptionController> {
                       ),
                     ),
                     const SizedBox(height: 12),
+                    const LimitsTable(),
+                    const SizedBox(height: 12),
                     Text(
-                      'Free: 5 AI insights, 3 scans, 1 profile\nMonthly: 500 AI insights, 100 scans, unlimited profiles\nYearly: same premium access with a lower long-term price',
-                      style: textTheme.bodyLarge?.copyWith(height: 1.45),
+                      'AI credits renew every month on every plan, including Annual.',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurface.withValues(alpha: 0.68),
+                        height: 1.4,
+                      ),
                     ),
                   ],
                 ),
@@ -206,7 +195,9 @@ class OfferModalView extends GetView<SubscriptionController> {
     required bool isSelected,
     required String badge,
     required String title,
-    required String price,
+    required String? price,
+    required String? originalPrice,
+    required String offerBadgeLabel,
     required String subtitle,
     required VoidCallback? onTap,
   }) {
@@ -240,13 +231,58 @@ class OfferModalView extends GetView<SubscriptionController> {
               ),
             ),
             const SizedBox(height: 8),
-            Text(
-              price,
-              style: textTheme.titleLarge?.copyWith(
+            if (price == null)
+              SkeletonBox(
+                width: 84,
+                height: 22,
                 color: isSelected ? colors.onPrimary : colors.onSurface,
-                fontWeight: FontWeight.w700,
+              )
+            else ...[
+              if (originalPrice != null && originalPrice.isNotEmpty) ...[
+                Row(
+                  children: [
+                    Text(
+                      originalPrice,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: (isSelected ? colors.onPrimary : colors.onSurface)
+                            .withValues(alpha: 0.6),
+                        decoration: TextDecoration.lineThrough,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? colors.onPrimary.withValues(alpha: 0.18)
+                            : colors.error.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        offerBadgeLabel,
+                        style: TextStyle(
+                          color: isSelected ? colors.onPrimary : colors.error,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+              ],
+              Text(
+                price,
+                style: textTheme.titleLarge?.copyWith(
+                  color: isSelected ? colors.onPrimary : colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 4),
             Text(
               subtitle,

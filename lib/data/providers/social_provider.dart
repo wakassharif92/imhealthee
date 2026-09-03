@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config/app_config.dart';
 import '../models/connection_model.dart';
+import '../models/sharing_preferences_model.dart';
 import '../models/user_model.dart';
 
 class SocialProvider {
@@ -180,6 +181,60 @@ class SocialProvider {
       await _client
           .from(AppConfig.socialConnectionsTable)
           .update({'status': 'accepted'}).eq('id', connectionId);
+    } on PostgrestException catch (error) {
+      throw Exception(_formatSupabaseError(error));
+    } on SocketException {
+      throw Exception(_networkErrorMessage());
+    } catch (error) {
+      throw Exception(_formatUnexpectedError(error));
+    }
+  }
+
+  /// Fetches every stored sharing-preference row for [connectionIds],
+  /// keyed by `'<connection_id>:<owner_email>'` so the caller can look up
+  /// exactly one direction of one connection.
+  Future<Map<String, SharingPreferencesModel>> fetchSharingPreferences(
+    List<String> connectionIds,
+  ) async {
+    if (connectionIds.isEmpty) {
+      return const <String, SharingPreferencesModel>{};
+    }
+    try {
+      final response = await _client
+          .from(AppConfig.socialSharingPreferencesTable)
+          .select()
+          .inFilter('connection_id', connectionIds);
+
+      final result = <String, SharingPreferencesModel>{};
+      for (final item in response as List<dynamic>) {
+        final pref =
+            SharingPreferencesModel.fromJson(item as Map<String, dynamic>);
+        result['${pref.connectionId}:${pref.ownerEmail.trim().toLowerCase()}'] =
+            pref;
+      }
+      return result;
+    } on PostgrestException catch (error) {
+      throw Exception(_formatSupabaseError(error));
+    } on SocketException {
+      throw Exception(_networkErrorMessage());
+    } catch (error) {
+      throw Exception(_formatUnexpectedError(error));
+    }
+  }
+
+  Future<SharingPreferencesModel> upsertSharingPreferences(
+    SharingPreferencesModel preferences,
+  ) async {
+    try {
+      final response = await _client
+          .from(AppConfig.socialSharingPreferencesTable)
+          .upsert(
+            preferences.toSupabaseJson(),
+            onConflict: 'connection_id,owner_email',
+          )
+          .select()
+          .single();
+      return SharingPreferencesModel.fromJson(response);
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
     } on SocketException {
