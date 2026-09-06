@@ -124,6 +124,32 @@ class HealthHubProvider {
         .toList();
   }
 
+  /// As-needed doses are read as a flat "every time this was taken" list
+  /// rather than by log_date window, because their whole value is frequency
+  /// over a long stretch, not what happened on one day.
+  Future<List<MedicineIntakeLogModel>> fetchAsNeededLogs({
+    required String userId,
+    required String profileId,
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    final response = await _client
+        .from(AppConfig.healthMedicineIntakeLogsTable)
+        .select()
+        .eq('user_id', userId)
+        .eq('profile_id', profileId)
+        .eq('kind', 'as_needed')
+        .gte('log_date', _dateOnly(start))
+        .lte('log_date', _dateOnly(end))
+        .order('taken_at', ascending: false);
+    return (response as List<dynamic>)
+        .map(
+          (item) =>
+              MedicineIntakeLogModel.fromJson(item as Map<String, dynamic>),
+        )
+        .toList();
+  }
+
   Future<MedicineIntakeLogModel> upsertIntakeLog(
     MedicineIntakeLogModel log,
   ) async {
@@ -136,6 +162,13 @@ class HealthHubProvider {
         .select()
         .single();
     return MedicineIntakeLogModel.fromJson(response);
+  }
+
+  Future<void> deleteIntakeLog(String id) async {
+    await _client
+        .from(AppConfig.healthMedicineIntakeLogsTable)
+        .delete()
+        .eq('id', id);
   }
 
   String _dateOnly(DateTime date) {
@@ -247,6 +280,62 @@ class HealthHubProvider {
         .eq('id', id);
   }
 
+  Future<List<HealthReminderModel>> fetchHealthReminders({
+    required String userId,
+    required String profileId,
+  }) async {
+    final response = await _client
+        .from(AppConfig.healthRemindersTable)
+        .select()
+        .eq('user_id', userId)
+        .eq('profile_id', profileId)
+        .order('created_at', ascending: false);
+    return (response as List<dynamic>)
+        .map((item) => HealthReminderModel.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<HealthReminderModel> addHealthReminder(
+      HealthReminderModel reminder) async {
+    final response = await _client
+        .from(AppConfig.healthRemindersTable)
+        .insert(reminder.toSupabaseJson())
+        .select()
+        .single();
+    return HealthReminderModel.fromJson(response);
+  }
+
+  Future<HealthReminderModel> updateHealthReminder(
+      HealthReminderModel reminder) async {
+    final response = await _client
+        .from(AppConfig.healthRemindersTable)
+        .update(reminder.toSupabaseJson())
+        .eq('id', reminder.id)
+        .select()
+        .single();
+    return HealthReminderModel.fromJson(response);
+  }
+
+  Future<HealthReminderModel> setHealthReminderDiscontinued(
+    String id, {
+    required bool discontinued,
+  }) async {
+    final response = await _client
+        .from(AppConfig.healthRemindersTable)
+        .update({
+          'discontinued_at':
+              discontinued ? DateTime.now().toIso8601String() : null,
+        })
+        .eq('id', id)
+        .select()
+        .single();
+    return HealthReminderModel.fromJson(response);
+  }
+
+  Future<void> deleteHealthReminder(String id) async {
+    await _client.from(AppConfig.healthRemindersTable).delete().eq('id', id);
+  }
+
   Future<List<DoctorAppointmentModel>> fetchAppointments({
     required String userId,
     required String profileId,
@@ -281,6 +370,19 @@ class HealthHubProvider {
         .from(AppConfig.healthAppointmentsTable)
         .update(appointment.toSupabaseJson())
         .eq('id', appointment.id)
+        .select()
+        .single();
+    return DoctorAppointmentModel.fromJson(response);
+  }
+
+  Future<DoctorAppointmentModel> setAppointmentStatus({
+    required String id,
+    required String status,
+  }) async {
+    final response = await _client
+        .from(AppConfig.healthAppointmentsTable)
+        .update({'status': status})
+        .eq('id', id)
         .select()
         .single();
     return DoctorAppointmentModel.fromJson(response);

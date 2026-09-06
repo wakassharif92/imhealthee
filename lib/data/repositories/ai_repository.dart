@@ -5,6 +5,8 @@ import '../../core/config/app_config.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/hydration_environment_service.dart';
 import '../../core/services/session_service.dart';
+import '../../core/utils/date_utils.dart';
+import '../../core/utils/meal_timing_analyzer.dart';
 import '../models/analysis_model.dart';
 import '../models/food_entry_model.dart';
 import '../models/meal_plan_model.dart';
@@ -134,6 +136,73 @@ class AIRepository {
     );
   }
 
+  /// The saved daily-insight health label for each day in the range, keyed
+  /// by that day. Only days the user actually generated a Day Insight for
+  /// appear — used to chart how often meals came out healthy vs heavier.
+  Future<Map<DateTime, String>> fetchDailyHealthLabels({
+    required String userId,
+    required String profileId,
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    try {
+      final response = await _client
+          .from(AppConfig.aiInsightsTable)
+          .select()
+          .eq('user_id', userId)
+          .eq('profile_id', profileId)
+          .eq('type', AppConstants.analysisDaily)
+          .order('created_at', ascending: true);
+
+      final startDay = DateTime(start.year, start.month, start.day);
+      final endDay = DateTime(end.year, end.month, end.day);
+      final labels = <DateTime, String>{};
+
+      for (final item in response as List<dynamic>) {
+        final analysis = AnalysisModel.fromJson(item as Map<String, dynamic>);
+        final related = analysis.relatedDate ?? analysis.createdAt;
+        final day = DateTime(related.year, related.month, related.day);
+        if (day.isBefore(startDay) || day.isAfter(endDay)) {
+          continue;
+        }
+        final label = analysis.details?.healthLabel.trim() ?? '';
+        if (label.isEmpty) {
+          continue;
+        }
+        // Newer insights for the same day overwrite older ones, so the
+        // chart reflects the latest judgment for that day.
+        labels[day] = label;
+      }
+      return labels;
+    } catch (_) {
+      return const <DateTime, String>{};
+    }
+  }
+
+  Future<InsightDataAvailability> checkDietReviewData({
+    required String userId,
+    required String profileId,
+    int dayCount = 7,
+  }) async {
+    final allEntries = await _foodProvider.fetchFoodLogs(
+      userId: userId,
+      profileId: profileId,
+    );
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final scoped = _entriesForRange(
+      allEntries,
+      start: today.subtract(Duration(days: dayCount - 1)),
+      end: today.add(const Duration(days: 1)),
+    );
+    if (scoped.isNotEmpty) {
+      return const InsightDataAvailability.available();
+    }
+    return InsightDataAvailability.unavailable(
+      'No food or drink logs in the last $dayCount days yet. Log a few meals first, then come back for a diet review.',
+    );
+  }
+
   Future<InsightDataAvailability> checkComparisonInsightData({
     required String userId,
     required String profileId,
@@ -220,6 +289,284 @@ class AIRepository {
     } catch (error) {
       throw Exception('$error');
     }
+  }
+
+  /// Checks a plan the user wrote themselves: scores it against a fixed
+  /// rubric, tags it, and estimates macros for every planned meal so any
+  /// planned date can show its totals later without another AI call.
+  Future<MealPlanCheckResult> createMealPlanCheck({
+    required String userId,
+    required String profileId,
+    required MealPlanModel plan,
+    List<MealPlanItemModel>? items,
+    DateTime? date,
+  }) async {
+    final targets = await _activeNutritionTargets();
+    final scopedItems = items ?? plan.items;
+    final checkedDate = date ?? DateTime.now();
+
+    final response = await _client.functions
+        .invoke(
+          AppConfig.atomAiFunctionName,
+          body: {
+            'type': 'meal_plan_check',
+            'title': plan.title,
+            'day_label': AppDateUtils.dayDateLabel(checkedDate),
+            'purpose': plan.purpose,
+            'notes': plan.notes,
+            'items': scopedItems
+                .map(
+                  (item) => {
+                    'id': item.id,
+                    'meal_type': item.mealType,
+                    'time':
+                        '${item.hour.toString().padLeft(2, '0')}:${item.minute.toString().padLeft(2, '0')}',
+                    'description': item.description,
+                    'days_label': item.daysLabel,
+                  },
+                )
+                .toList(),
+            if (targets != null) 'nutrition_targets': targets.toJson(),
+          },
+        )
+        .timeout(
+          // The check estimates macros for every meal and writes a full
+          // review, so it runs as long as the other deep insights do.
+          const Duration(seconds: 150),
+          onTimeout: () => throw Exception(
+            'AI is taking too long to check this meal plan. Please try again.',
+          ),
+        );
+
+    final data = response.data;
+    if (data is! Map<String, dynamic>) {
+      throw Exception('AI returned an invalid meal plan check.');
+    }
+    final error = data['error'];
+    if (error is String && error.trim().isNotEmpty) {
+      throw Exception(error);
+    }
+
+    final review = '${data['review'] ?? ''}'.trim();
+    if (review.isEmpty) {
+      throw Exception('AI returned an empty meal plan check.');
+    }
+
+    final estimates = <String, MealPlanItemEstimate>{};
+    final rawItems = data['items'];
+    if (rawItems is List) {
+      for (final raw in rawItems) {
+        if (raw is! Map) continue;
+        final item = raw.cast<String, dynamic>();
+        final id = '${item['id'] ?? ''}'.trim();
+        if (id.isEmpty) continue;
+        estimates[id] = MealPlanItemEstimate(
+          caloriesKcal: _intOrZero(item['calories_kcal']),
+          proteinGrams: _intOrZero(item['protein_g']),
+          carbsGrams: _intOrZero(item['carbs_g']),
+          fatGrams: _intOrZero(item['fat_g']),
+        );
+      }
+    }
+
+    final score = _doubleOrNull(data['score']);
+    final potential = _doubleOrNull(data['potential_score']);
+    final tag = '${data['tag'] ?? ''}'.trim();
+
+    final analysis = await _saveAnalysis(
+      AnalysisModel(
+        id: '',
+        userId: userId,
+        profileId: profileId,
+        type: AppConstants.analysisMealPlanCheck,
+        sourceType: AppConstants.analysisMealPlanCheck,
+        title: '${plan.title} check',
+        contextSummary: score == null
+            ? '${scopedItems.length} planned meals'
+            : 'Score ${score.toStringAsFixed(1)}/5 · '
+                '${scopedItems.length} planned meals',
+        result: review,
+        createdAt: DateTime.now(),
+        relatedDate: checkedDate,
+        details: AIInsightDetails(
+          healthLabel: tag,
+          healthyOrNotReason: review,
+          suggestion: '',
+          estimatedCalories: '',
+          estimatedProtein: '',
+          estimatedCarbs: '',
+          estimatedFat: '',
+          atomAiSays: review,
+        ),
+      ),
+    );
+
+    return MealPlanCheckResult(
+      analysis: analysis,
+      score: score,
+      potentialScore: potential,
+      tag: tag,
+      review: review,
+      itemEstimates: estimates,
+    );
+  }
+
+  static int _intOrZero(dynamic value) {
+    if (value is num) return value.round();
+    return int.tryParse('$value') ?? 0;
+  }
+
+  static double? _doubleOrNull(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse('$value');
+  }
+
+  /// Checks a whole week in one call: estimates macros for every meal in the
+  /// plan, scores and reviews each day the same way a single-day check would,
+  /// and adds a week-level review with the week's totals against the weekly
+  /// target. One call instead of seven.
+  Future<MealPlanWeekCheckResult> createMealPlanWeekCheck({
+    required String userId,
+    required String profileId,
+    required MealPlanModel plan,
+    required List<DateTime> weekDays,
+  }) async {
+    final targets = await _activeNutritionTargets();
+
+    final response = await _client.functions
+        .invoke(
+          AppConfig.atomAiFunctionName,
+          body: {
+            'type': 'meal_plan_week_check',
+            'title': plan.title,
+            'purpose': plan.purpose,
+            'notes': plan.notes,
+            'week_label': weekDays.isEmpty
+                ? ''
+                : '${AppDateUtils.shortDate(weekDays.first)} - '
+                    '${AppDateUtils.shortDate(weekDays.last)}',
+            'days': weekDays
+                .map(
+                  (day) => {
+                    'date_key': mealPlanDayKey(day),
+                    'day_label': AppDateUtils.dayDateLabel(day),
+                    'items': plan.items
+                        .where((item) => item.appliesOn(day))
+                        .map(
+                          (item) => {
+                            'id': item.id,
+                            'meal_type': item.mealType,
+                            'time':
+                                '${item.hour.toString().padLeft(2, '0')}:${item.minute.toString().padLeft(2, '0')}',
+                            'description': item.description,
+                          },
+                        )
+                        .toList(),
+                  },
+                )
+                .toList(),
+            if (targets != null) 'nutrition_targets': targets.toJson(),
+          },
+        )
+        .timeout(
+          // Seven day reviews plus a week review in one response — the
+          // longest call the app makes.
+          const Duration(seconds: 300),
+          onTimeout: () => throw Exception(
+            'AI is taking too long to check this week. Please try again.',
+          ),
+        );
+
+    final data = response.data;
+    if (data is! Map<String, dynamic>) {
+      throw Exception('AI returned an invalid week check.');
+    }
+    final error = data['error'];
+    if (error is String && error.trim().isNotEmpty) {
+      throw Exception(error);
+    }
+
+    final review = '${data['review'] ?? ''}'.trim();
+    if (review.isEmpty) {
+      throw Exception('AI returned an empty week check.');
+    }
+
+    final estimates = <String, MealPlanItemEstimate>{};
+    final rawItems = data['items'];
+    if (rawItems is List) {
+      for (final raw in rawItems) {
+        if (raw is! Map) continue;
+        final item = raw.cast<String, dynamic>();
+        final id = '${item['id'] ?? ''}'.trim();
+        if (id.isEmpty) continue;
+        estimates[id] = MealPlanItemEstimate(
+          caloriesKcal: _intOrZero(item['calories_kcal']),
+          proteinGrams: _intOrZero(item['protein_g']),
+          carbsGrams: _intOrZero(item['carbs_g']),
+          fatGrams: _intOrZero(item['fat_g']),
+        );
+      }
+    }
+
+    final dayChecks = <String, MealPlanDayCheck>{};
+    final rawDays = data['days'];
+    if (rawDays is List) {
+      for (final raw in rawDays) {
+        if (raw is! Map) continue;
+        final day = raw.cast<String, dynamic>();
+        final key = '${day['date_key'] ?? ''}'.trim();
+        if (key.isEmpty) continue;
+        dayChecks[key] = MealPlanDayCheck(
+          score: _doubleOrNull(day['score']),
+          potentialScore: _doubleOrNull(day['potential_score']),
+          tag: '${day['tag'] ?? ''}'.trim(),
+          review: '${day['review'] ?? ''}'.trim(),
+          checkedAt: DateTime.now(),
+        );
+      }
+    }
+
+    final score = _doubleOrNull(data['score']);
+    final analysis = await _saveAnalysis(
+      AnalysisModel(
+        id: '',
+        userId: userId,
+        profileId: profileId,
+        type: AppConstants.analysisMealPlanCheck,
+        sourceType: AppConstants.analysisMealPlanCheck,
+        title: '${plan.title} check',
+        contextSummary: score == null
+            ? 'Week check · ${weekDays.length} days'
+            : 'Week score ${score.toStringAsFixed(1)}/5 · '
+                '${weekDays.length} days',
+        result: review,
+        createdAt: DateTime.now(),
+        relatedDate: weekDays.isEmpty ? DateTime.now() : weekDays.first,
+        details: AIInsightDetails(
+          healthLabel: '${data['tag'] ?? ''}'.trim(),
+          healthyOrNotReason: review,
+          suggestion: '',
+          estimatedCalories: '',
+          estimatedProtein: '',
+          estimatedCarbs: '',
+          estimatedFat: '',
+          atomAiSays: review,
+        ),
+      ),
+    );
+
+    return MealPlanWeekCheckResult(
+      analysis: analysis,
+      weekCheck: MealPlanDayCheck(
+        score: score,
+        potentialScore: _doubleOrNull(data['potential_score']),
+        tag: '${data['tag'] ?? ''}'.trim(),
+        review: review,
+        checkedAt: DateTime.now(),
+      ),
+      dayChecks: dayChecks,
+      itemEstimates: estimates,
+    );
   }
 
   Future<AnalysisModel> createMealPlanAdherenceInsight({
@@ -508,6 +855,146 @@ class AIRepository {
     );
   }
 
+  /// Reviews the eating pattern across the last [dayCount] days and feeds
+  /// the previous reviews back in, so each run continues the same coaching
+  /// thread rather than starting over.
+  Future<AiInsightOutcome> createDietReview({
+    required String userId,
+    required String profileId,
+    int dayCount = 7,
+  }) async {
+    final allEntries = await _foodProvider.fetchFoodLogs(
+      userId: userId,
+      profileId: profileId,
+    );
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = today.subtract(Duration(days: dayCount - 1));
+    final scoped = _entriesForRange(
+      allEntries,
+      start: start,
+      end: today.add(const Duration(days: 1)),
+    );
+
+    final previousReviews = await _fetchPreviousDietReviews(
+      userId: userId,
+      profileId: profileId,
+    );
+
+    final label = _formatRangeLabel(start, today.add(const Duration(days: 1)));
+
+    final generated = await _generateDietReview(
+      periodLabel: label,
+      dayCount: dayCount,
+      entries: scoped,
+      previousReviews: previousReviews,
+    );
+
+    final analysis = await _saveAnalysis(
+      AnalysisModel(
+        id: '',
+        userId: userId,
+        profileId: profileId,
+        type: AppConstants.analysisDietReview,
+        sourceType: AppConstants.analysisDietReview,
+        title: 'Diet review',
+        contextSummary: _dietReviewContext(scoped, dayCount),
+        result: generated.result,
+        createdAt: DateTime.now(),
+        relatedDate: today,
+        details: generated.details,
+      ),
+    );
+    return AiInsightOutcome(
+      analysis: analysis,
+      usedFallback: generated.usedFallback,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchPreviousDietReviews({
+    required String userId,
+    required String profileId,
+    int limit = 3,
+  }) async {
+    try {
+      final response = await _client
+          .from(AppConfig.aiInsightsTable)
+          .select()
+          .eq('user_id', userId)
+          .eq('profile_id', profileId)
+          .eq('type', AppConstants.analysisDietReview)
+          .order('created_at', ascending: false)
+          .limit(limit);
+
+      return (response as List<dynamic>)
+          .map((item) => AnalysisModel.fromJson(item as Map<String, dynamic>))
+          .map(
+            (analysis) => {
+              'date': AppDateUtils.shortDate(analysis.createdAt),
+              'summary': analysis.details?.healthyOrNotReason ?? analysis.result,
+            },
+          )
+          .where((item) => '${item['summary']}'.trim().isNotEmpty)
+          .toList();
+    } catch (_) {
+      // A missing history should never block a fresh review.
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  Future<_GeneratedInsight> _generateDietReview({
+    required String periodLabel,
+    required int dayCount,
+    required List<FoodEntryModel> entries,
+    required List<Map<String, dynamic>> previousReviews,
+  }) async {
+    final baseContext = await _nutritionContextForEntries(entries);
+    // The actuals here are window totals while the targets stay daily, so
+    // the day count travels with them — the UI needs it to scale the
+    // target side up to the same window instead of comparing 7 days of
+    // intake against a single day's target.
+    final actuals = <String, dynamic>{
+      ...?(baseContext['nutrition_actuals'] as Map<String, dynamic>?),
+      'day_count': dayCount,
+    };
+    final nutritionContext = <String, dynamic>{
+      ...baseContext,
+      'nutrition_actuals': actuals,
+    };
+    final generated = await _invokeAtomAiFunction(
+      {
+        'type': 'diet_review',
+        'period_label': periodLabel,
+        'day_count': dayCount,
+        'entries': entries.map(_entryPayload).toList(),
+        'previous_reviews': previousReviews,
+        ...nutritionContext,
+      },
+      // A full week review is the longest write-up the app asks for.
+      timeout: const Duration(seconds: 150),
+    );
+    return _withNutritionDetails(generated, nutritionContext);
+  }
+
+  String _dietReviewContext(List<FoodEntryModel> entries, int dayCount) {
+    if (entries.isEmpty) {
+      return 'No food or drink logs in the last $dayCount days';
+    }
+    final totals = NutritionTotalsEstimator.fromEntries(entries);
+    final days = entries
+        .map((entry) => DateTime(
+              entry.createdAt.year,
+              entry.createdAt.month,
+              entry.createdAt.day,
+            ))
+        .toSet()
+        .length;
+    return 'Last $dayCount days · ${totals.mealCount} meals · '
+        '${totals.drinkCount} drinks · logged on $days '
+        '${days == 1 ? 'day' : 'days'}';
+  }
+
   Future<AnalysisModel> _saveAnalysis(AnalysisModel analysis) async {
     try {
       final response = await _client
@@ -542,16 +1029,23 @@ class AIRepository {
   }) async {
     try {
       final nutritionContext = await _nutritionContextForEntries(entries);
-      final generated = await _invokeAtomAiFunction({
-        'type': 'daily_summary',
-        'date': date.toIso8601String(),
-        'entries': entries
-            .map(
-              _entryPayload,
-            )
-            .toList(),
-        ...nutritionContext,
-      });
+      final generated = await _invokeAtomAiFunction(
+        {
+          'type': 'daily_summary',
+          'date': date.toIso8601String(),
+          'entries': entries
+              .map(
+                _entryPayload,
+              )
+              .toList(),
+          ...nutritionContext,
+        },
+        // The daily insight is one long, detailed nutritionist write-up, so
+        // it legitimately takes far longer to generate than the other call
+        // types (measured around 45s). The old shared 25s cap silently
+        // timed it out and swapped in the crude keyword fallback instead.
+        timeout: const Duration(seconds: 120),
+      );
       return _withNutritionDetails(generated, nutritionContext);
     } catch (_) {
       return _fallbackDailyInsight(date: date, entries: entries);
@@ -628,15 +1122,16 @@ class AIRepository {
   }
 
   Future<_GeneratedInsight> _invokeAtomAiFunction(
-    Map<String, dynamic> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
     final response = await _client.functions
         .invoke(
           AppConfig.atomAiFunctionName,
           body: payload,
         )
         .timeout(
-          const Duration(seconds: 25),
+          timeout,
           onTimeout: () => throw Exception(
             'AI is taking too long to respond. Please try again.',
           ),
@@ -690,21 +1185,128 @@ class AIRepository {
     required DateTime date,
     required List<FoodEntryModel> entries,
   }) async {
-    final estimate = _FallbackInsightEstimate.fromEntries(entries);
     final result = await _aiProvider.analyzeDay(date: date, entries: entries);
+    final totals = NutritionTotalsEstimator.fromEntries(entries);
+    final targets = await _activeNutritionTargets();
+    final review = _buildDailyMacroReview(
+      entries: entries,
+      totals: totals,
+      targets: targets,
+    );
+
     return _GeneratedInsight(
       result: result,
       usedFallback: true,
       details: AIInsightDetails(
-        healthLabel: estimate.healthLabel,
-        healthyOrNotReason: estimate.healthSummary,
-        suggestion: estimate.suggestion,
-        estimatedCalories: '${estimate.calorieEstimate} kcal',
-        estimatedProtein: estimate.estimatedProtein,
-        estimatedCarbs: estimate.estimatedCarbs,
-        estimatedFat: estimate.estimatedFat,
+        healthLabel: review.healthLabel,
+        healthyOrNotReason: review.summary,
+        suggestion: review.summary,
+        estimatedCalories: '${totals.caloriesKcal} kcal',
+        estimatedProtein: '${totals.proteinGrams} g',
+        estimatedCarbs: '${totals.carbsGrams} g',
+        estimatedFat: '${totals.fatGrams} g',
         atomAiSays: result,
       ),
+    );
+  }
+
+  /// Builds the day review used when the AI write-up could not be generated.
+  /// It works off the macros already saved on each log plus the profile's
+  /// targets, rather than guessing from food names — so it states real
+  /// required-vs-actual numbers and concrete guidance instead of hedging
+  /// about estimates or asking for portion sizes that are already known.
+  _DailyMacroReview _buildDailyMacroReview({
+    required List<FoodEntryModel> entries,
+    required NutritionTotalsModel totals,
+    required NutritionTargetsModel? targets,
+  }) {
+    final parts = <String>[];
+    parts.add(
+      "Here's your day from the logs you saved: "
+      '${totals.mealCount} ${totals.mealCount == 1 ? 'meal' : 'meals'} and '
+      '${totals.drinkCount} ${totals.drinkCount == 1 ? 'drink' : 'drinks'}, '
+      'totalling ${totals.caloriesKcal} kcal, ${totals.proteinGrams} g protein, '
+      '${totals.carbsGrams} g carbs and ${totals.fatGrams} g fat.',
+    );
+
+    var healthLabel = 'Balanced';
+    if (targets != null) {
+      final over = <String>[];
+      final under = <String>[];
+
+      void compare(String name, int actual, int target, String unit) {
+        if (target <= 0) return;
+        final diff = ((actual - target) / target) * 100;
+        if (diff >= 20) {
+          over.add('$name at $actual $unit against a $target $unit target '
+              '(${diff.round()}% over)');
+        } else if (diff <= -20) {
+          under.add('$name at $actual $unit against a $target $unit target '
+              '(${diff.abs().round()}% under)');
+        }
+      }
+
+      compare('calories', totals.caloriesKcal, targets.caloriesKcal, 'kcal');
+      compare('protein', totals.proteinGrams, targets.proteinGrams, 'g');
+      compare('carbs', totals.carbsGrams, targets.carbsGrams, 'g');
+      compare('fat', totals.fatGrams, targets.fatGrams, 'g');
+
+      if (over.isNotEmpty) {
+        healthLabel = 'Heavier day';
+        parts.add(
+          'Compared with your targets, you went over on ${over.join(', ')}. '
+          'Bringing that back toward target tomorrow — a smaller portion of '
+          'the heaviest dish, or swapping a fried or sugary item for something '
+          'grilled, baked, or vegetable-based — keeps your energy steadier and '
+          'stops the extra adding up over the week.',
+        );
+      }
+      if (under.isNotEmpty) {
+        parts.add(
+          'You came in under on ${under.join(', ')}. '
+          'Topping that up matters: protein keeps you full and protects muscle, '
+          'and eating too far under your calorie target leaves you low on '
+          'energy and more likely to overeat later.',
+        );
+      }
+      if (over.isEmpty && under.isEmpty) {
+        healthLabel = 'Looks healthy';
+        parts.add(
+          'Every macro landed close to your target today, which is exactly '
+          'the pattern worth repeating — steady energy, enough protein, and '
+          'no single macro crowding out the rest.',
+        );
+      }
+
+      if (targets.waterMl > 0) {
+        final remaining = targets.waterMl - totals.waterMl;
+        parts.add(
+          remaining > 0
+              ? 'Water is at ${totals.waterMl} ml of ${targets.waterMl} ml, so '
+                  'about $remaining ml still to go before bed.'
+              : 'Water is at ${totals.waterMl} ml, which meets your '
+                  '${targets.waterMl} ml goal.',
+        );
+      }
+    }
+
+    if (totals.mealCount < 3) {
+      parts.add(
+        'Only ${totals.mealCount} ${totals.mealCount == 1 ? 'meal was' : 'meals were'} '
+        'logged. Spreading your food across at least three meals keeps blood '
+        'sugar steadier and avoids the long empty stretches that usually end '
+        'in overeating.',
+      );
+    }
+
+    final timing = MealTimingAnalyzer.analyze(entries);
+    for (final issue in timing.issues) {
+      parts.add('${issue.detail} ${issue.advice}');
+    }
+
+    return _DailyMacroReview(
+      healthLabel: healthLabel,
+      summary: parts.join(' '),
     );
   }
 
@@ -1001,6 +1603,17 @@ class AiInsightOutcome {
   final bool usedFallback;
 }
 
+/// The macro-driven day review used when the AI write-up is unavailable.
+class _DailyMacroReview {
+  const _DailyMacroReview({
+    required this.healthLabel,
+    required this.summary,
+  });
+
+  final String healthLabel;
+  final String summary;
+}
+
 class _FallbackInsightEstimate {
   const _FallbackInsightEstimate({
     required this.calorieEstimate,
@@ -1025,16 +1638,6 @@ class _FallbackInsightEstimate {
       texts: [(entry.text ?? '').trim()],
       hasImage: entry.imageUrl != null && entry.imageUrl!.isNotEmpty,
       contextLabel: 'this meal',
-    );
-  }
-
-  static _FallbackInsightEstimate fromEntries(List<FoodEntryModel> entries) {
-    return _fromTexts(
-      texts: entries.map((entry) => (entry.text ?? '').trim()).toList(),
-      hasImage: entries.any(
-        (entry) => entry.imageUrl != null && entry.imageUrl!.isNotEmpty,
-      ),
-      contextLabel: 'this day',
     );
   }
 
@@ -1136,4 +1739,61 @@ class _FallbackInsightEstimate {
           'Adding clearer portion sizes or sides next time would help make the estimate more accurate.',
     );
   }
+}
+
+/// Macro estimate for one planned meal, produced by the AI plan check.
+class MealPlanItemEstimate {
+  const MealPlanItemEstimate({
+    required this.caloriesKcal,
+    required this.proteinGrams,
+    required this.carbsGrams,
+    required this.fatGrams,
+  });
+
+  final int caloriesKcal;
+  final int proteinGrams;
+  final int carbsGrams;
+  final int fatGrams;
+}
+
+/// Outcome of an AI check on a user-written meal plan.
+class MealPlanCheckResult {
+  const MealPlanCheckResult({
+    required this.analysis,
+    required this.score,
+    required this.potentialScore,
+    required this.tag,
+    required this.review,
+    required this.itemEstimates,
+  });
+
+  final AnalysisModel analysis;
+  final double? score;
+  final double? potentialScore;
+  final String tag;
+  final String review;
+
+  /// Keyed by meal plan item id.
+  final Map<String, MealPlanItemEstimate> itemEstimates;
+}
+
+/// Outcome of an AI check across a whole week of a meal plan.
+class MealPlanWeekCheckResult {
+  const MealPlanWeekCheckResult({
+    required this.analysis,
+    required this.weekCheck,
+    required this.dayChecks,
+    required this.itemEstimates,
+  });
+
+  final AnalysisModel analysis;
+
+  /// The week-level score, tag and review.
+  final MealPlanDayCheck weekCheck;
+
+  /// Per-day results keyed by day (see `mealPlanDayKey`).
+  final Map<String, MealPlanDayCheck> dayChecks;
+
+  /// Macro estimates keyed by meal plan item id, covering the whole plan.
+  final Map<String, MealPlanItemEstimate> itemEstimates;
 }

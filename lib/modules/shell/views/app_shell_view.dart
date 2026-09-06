@@ -5,10 +5,12 @@ import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/services/subscription_service.dart';
 import '../../../core/widgets/ai_consent_dialog.dart';
 import '../../../core/widgets/app_bottom_nav.dart';
+import '../../../core/widgets/notification_permission_dialog.dart';
 import '../../../core/widgets/app_gradient_background.dart';
 import '../../../core/widgets/in_app_webview_view.dart';
 import '../../../data/providers/social_provider.dart';
@@ -67,7 +69,15 @@ class _AppShellViewState extends State<AppShellView> {
 
   Future<void> _showStartupDialogs() async {
     await _showAiConsentIfNeeded();
+    await _showNotificationPermissionIfNeeded();
     await _showOfferIfNeeded();
+  }
+
+  Future<void> _showNotificationPermissionIfNeeded() async {
+    if (!mounted || !Get.isRegistered<NotificationService>()) return;
+    await NotificationPermissionDialog.showIfNeeded(
+      Get.find<NotificationService>(),
+    );
   }
 
   Future<void> _showAiConsentIfNeeded() async {

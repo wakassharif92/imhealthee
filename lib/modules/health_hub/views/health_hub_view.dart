@@ -17,6 +17,13 @@ class HealthHubView extends GetView<HealthHubController> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    // NestedScrollView rather than a ListView containing a fixed-height
+    // TabBarView: with two stacked scrollables the page and the tab list
+    // fought over every drag, so whichever one the finger landed on moved
+    // and the other stayed put. Here the header scrolls away, the tab chips
+    // pin, and the tab's own list carries on in the same motion.
     return DefaultTabController(
       length: 4,
       child: Scaffold(
@@ -24,95 +31,150 @@ class HealthHubView extends GetView<HealthHubController> {
         body: AppGradientBackground(
           child: SafeArea(
             bottom: false,
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                18,
-                16,
-                28 + MediaQuery.of(context).padding.bottom + 24,
-              ),
-              children: [
-                Row(
-                  children: [
-                    Material(
-                      color: const Color(0xFF3D5308),
-                      borderRadius: BorderRadius.circular(999),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: Get.back,
-                        child: const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: Icon(
-                            Icons.arrow_back_ios_new_rounded,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    _AddHealthButton(controller: controller),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                const HeroPageTitle(
-                  lineOne: 'Your personal',
-                  lineTwoPrefix: 'Health',
-                  highlightWord: 'Hub',
-                ),
-                const SizedBox(height: 18),
-                _OverviewCards(controller: controller),
-                const SizedBox(height: 18),
-                Container(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .surface
-                        .withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(26),
-                    border: Border.all(
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      const _HealthHubTabChips(),
-                      SizedBox(
-                        height: 560,
-                        child: TabBarView(
+            child: NestedScrollView(
+              headerSliverBuilder: (context, innerBoxIsScrolled) => [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
-                            Obx(
-                              () => controller.isLoading.value
-                                  ? const AppLoader()
-                                  : _MedicinesTab(controller: controller),
+                            Material(
+                              color: const Color(0xFF3D5308),
+                              borderRadius: BorderRadius.circular(999),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: Get.back,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: Icon(
+                                    Icons.arrow_back_ios_new_rounded,
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
+                                ),
+                              ),
                             ),
-                            Obx(
-                              () => controller.isLoading.value
-                                  ? const AppLoader()
-                                  : _VitalsTab(controller: controller),
-                            ),
-                            Obx(
-                              () => controller.isLoading.value
-                                  ? const AppLoader()
-                                  : _AppointmentsTab(controller: controller),
-                            ),
-                            Obx(
-                              () => controller.isLoading.value
-                                  ? const AppLoader()
-                                  : _RecordsTab(controller: controller),
-                            ),
+                            const Spacer(),
+                            _AddHealthButton(controller: controller),
                           ],
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 18),
+                        const HeroPageTitle(
+                          lineOne: 'Your personal',
+                          lineTwoPrefix: 'Health',
+                          highlightWord: 'Hub',
+                        ),
+                        const SizedBox(height: 18),
+                        _OverviewCards(controller: controller),
+                        const SizedBox(height: 18),
+                      ],
+                    ),
+                  ),
+                ),
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _TabChipsHeaderDelegate(
+                    background: colors.surface.withValues(alpha: 0.96),
+                    borderColor: colors.outlineVariant,
                   ),
                 ),
               ],
+              body: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(alpha: 0.9),
+                  borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(26),
+                  ),
+                  border: Border(
+                    left: BorderSide(color: colors.outlineVariant),
+                    right: BorderSide(color: colors.outlineVariant),
+                    bottom: BorderSide(color: colors.outlineVariant),
+                  ),
+                ),
+                child: TabBarView(
+                  children: [
+                    Obx(
+                      () => controller.isLoading.value
+                          ? const AppLoader()
+                          : _MedicinesTab(controller: controller),
+                    ),
+                    Obx(
+                      () => controller.isLoading.value
+                          ? const AppLoader()
+                          : _VitalsTab(controller: controller),
+                    ),
+                    Obx(
+                      () => controller.isLoading.value
+                          ? const AppLoader()
+                          : _AppointmentsTab(controller: controller),
+                    ),
+                    Obx(
+                      () => controller.isLoading.value
+                          ? const AppLoader()
+                          : _RecordsTab(controller: controller),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+/// Keeps the Medicines/Vitals/Visits/Records chips visible while the tab's
+/// own list scrolls underneath them.
+class _TabChipsHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _TabChipsHeaderDelegate({
+    required this.background,
+    required this.borderColor,
+  });
+
+  final Color background;
+  final Color borderColor;
+
+  static const _height = 74.0;
+
+  @override
+  double get minExtent => _height;
+
+  @override
+  double get maxExtent => _height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Container(
+        height: _height,
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          border: Border(
+            top: BorderSide(color: borderColor),
+            left: BorderSide(color: borderColor),
+            right: BorderSide(color: borderColor),
+          ),
+        ),
+        child: const _HealthHubTabChips(),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _TabChipsHeaderDelegate oldDelegate) {
+    return oldDelegate.background != background ||
+        oldDelegate.borderColor != borderColor;
   }
 }
 
@@ -320,6 +382,10 @@ class _AddHealthButton extends StatelessWidget {
           child: Text('Set vital reminder'),
         ),
         PopupMenuItem(value: 'appointment', child: Text('Add appointment')),
+        PopupMenuItem(
+          value: 'health_reminder',
+          child: Text('Set health reminder'),
+        ),
         PopupMenuItem(value: 'note', child: Text('Add note/report')),
       ],
       child: Container(
@@ -356,26 +422,96 @@ class _MedicinesTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return Obx(() {
       if (controller.medicines.isEmpty) {
-        return Center(
-          child: Text(
-            'No medicine reminders yet.',
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
+        return ListView(
+          key: const PageStorageKey('health-hub-medicines'),
+          padding: const EdgeInsets.fromLTRB(14, 40, 14, 56),
+          children: [
+            Text(
+              'No medicines yet.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Add a scheduled medicine, or log one you have just taken.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () => _openLogMedicineSheet(context, controller),
+              icon: const Icon(Icons.add_circle_outline_rounded),
+              label: const Text('Log medicine'),
+            ),
+          ],
         );
       }
-      final daySections = _buildMedicineDaySections(controller.medicines);
+      // Only scheduled medicines drive the daily checklist — an as-needed
+      // medicine has no dose times, so it would render a row that can never
+      // be ticked.
+      final daySections =
+          _buildMedicineDaySections(controller.scheduledMedicines);
+      final asNeeded = controller.asNeededMedicines;
       return ListView(
+        key: const PageStorageKey('health-hub-medicines'),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 56),
         children: [
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () =>
+                      _openMedicineHistorySheet(context, controller),
+                  icon: const Icon(Icons.query_stats_rounded),
+                  label: const Text('History'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () =>
+                      _openManageMedicinesSheet(context, controller),
+                  icon: const Icon(Icons.medication_outlined),
+                  label: const Text('Manage'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () => _openMedicineHistorySheet(context, controller),
-              icon: const Icon(Icons.query_stats_rounded),
-              label: const Text('View intake history'),
+            child: FilledButton.icon(
+              onPressed: () => _openLogMedicineSheet(context, controller),
+              icon: const Icon(Icons.add_circle_outline_rounded),
+              label: const Text('Log medicine'),
             ),
           ),
           const SizedBox(height: 18),
+          if (asNeeded.isNotEmpty) ...[
+            Text(
+              'Taken as needed',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Doses logged outside a schedule. No reminders are set for these.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 10),
+            ...asNeeded.map(
+              (medicine) => _AsNeededMedicineCard(
+                medicine: medicine,
+                controller: controller,
+              ),
+            ),
+            const SizedBox(height: 22),
+          ],
           if (daySections.isEmpty)
             Text(
               'No doses were scheduled in the last 7 days.',
@@ -391,20 +527,6 @@ class _MedicinesTab extends StatelessWidget {
                 ),
               ),
             ),
-          const SizedBox(height: 6),
-          Text(
-            'Your medicines',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-          ),
-          const SizedBox(height: 10),
-          ...controller.medicines.map(
-            (medicine) => _MedicineManageCard(
-              medicine: medicine,
-              controller: controller,
-            ),
-          ),
         ],
       );
     });
@@ -834,15 +956,208 @@ class _DiscontinuedBadge extends StatelessWidget {
   }
 }
 
-class _VitalsTab extends StatelessWidget {
+/// Date windows offered on the Vitals and Records tabs. [all] is the default
+/// so nothing is hidden until the user actively narrows it — the filter is
+/// there to find old entries, not to bury them.
+enum _EntryRangePreset { all, week, month, quarter, custom }
+
+extension _EntryRangePresetX on _EntryRangePreset {
+  String get label {
+    switch (this) {
+      case _EntryRangePreset.all:
+        return 'All';
+      case _EntryRangePreset.week:
+        return '7 days';
+      case _EntryRangePreset.month:
+        return '30 days';
+      case _EntryRangePreset.quarter:
+        return '3 months';
+      case _EntryRangePreset.custom:
+        return 'Custom';
+    }
+  }
+
+  /// Inclusive day range, or null for [all] (meaning "don't filter by date").
+  ({DateTime start, DateTime end})? rangeFor(DateTimeRange? custom) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    switch (this) {
+      case _EntryRangePreset.all:
+        return null;
+      case _EntryRangePreset.week:
+        return (start: today.subtract(const Duration(days: 6)), end: today);
+      case _EntryRangePreset.month:
+        return (start: today.subtract(const Duration(days: 29)), end: today);
+      case _EntryRangePreset.quarter:
+        return (start: today.subtract(const Duration(days: 89)), end: today);
+      case _EntryRangePreset.custom:
+        if (custom == null) return null;
+        return (
+          start:
+              DateTime(custom.start.year, custom.start.month, custom.start.day),
+          end: DateTime(custom.end.year, custom.end.month, custom.end.day),
+        );
+    }
+  }
+}
+
+/// Range chips plus an optional type row, shared by the Vitals and Records
+/// tabs so both filter the same way.
+class _EntryFilterBar extends StatelessWidget {
+  const _EntryFilterBar({
+    required this.preset,
+    required this.customRange,
+    required this.onPresetSelected,
+    required this.types,
+    required this.selectedType,
+    required this.onTypeSelected,
+    required this.resultCount,
+    required this.resultNoun,
+    required this.showCount,
+  });
+
+  final _EntryRangePreset preset;
+  final DateTimeRange? customRange;
+  final ValueChanged<_EntryRangePreset> onPresetSelected;
+  final List<String> types;
+  final String? selectedType;
+  final ValueChanged<String?> onTypeSelected;
+  final int resultCount;
+  final String resultNoun;
+  final bool showCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: _EntryRangePreset.values
+                .map(
+                  (value) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: _GreenChoiceChip(
+                      label: value == _EntryRangePreset.custom &&
+                              preset == _EntryRangePreset.custom &&
+                              customRange != null
+                          ? _historyRangeLabel(
+                              customRange!.start,
+                              customRange!.end,
+                            )
+                          : value.label,
+                      selected: preset == value,
+                      onSelected: (_) => onPresetSelected(value),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        if (types.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: _GreenChoiceChip(
+                    label: 'All types',
+                    selected: selectedType == null,
+                    onSelected: (_) => onTypeSelected(null),
+                  ),
+                ),
+                ...types.map(
+                  (type) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: _GreenChoiceChip(
+                      label: type,
+                      selected: selectedType == type,
+                      // Tapping the active chip clears it, so there is always
+                      // a way back to everything without hunting for "All".
+                      onSelected: (_) => onTypeSelected(
+                        selectedType == type ? null : type,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (showCount) ...[
+          const SizedBox(height: 10),
+          Text(
+            '$resultCount ${resultCount == 1 ? resultNoun : '${resultNoun}s'}',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _VitalsTab extends StatefulWidget {
   const _VitalsTab({required this.controller});
 
   final HealthHubController controller;
 
   @override
+  State<_VitalsTab> createState() => _VitalsTabState();
+}
+
+class _VitalsTabState extends State<_VitalsTab> {
+  _EntryRangePreset _preset = _EntryRangePreset.all;
+  DateTimeRange? _customRange;
+  // null means "every type" — vitals are the one tab where readings pile up
+  // fastest, so filtering to a single type is what makes a long history
+  // readable (and is what gets shown to a doctor).
+  String? _type;
+
+  Future<void> _selectPreset(_EntryRangePreset preset) async {
+    if (preset == _EntryRangePreset.custom) {
+      final picked = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2020),
+        lastDate: DateTime.now(),
+        initialDateRange: _customRange,
+      );
+      if (picked == null) return;
+      setState(() {
+        _customRange = picked;
+        _preset = preset;
+      });
+      return;
+    }
+    setState(() => _preset = preset);
+  }
+
+  List<VitalReadingModel> get _filtered {
+    final range = _preset.rangeFor(_customRange);
+    final type = _type;
+    return widget.controller.vitals.where((vital) {
+      if (type != null && vital.type != type) return false;
+      if (range == null) return true;
+      final day = DateTime(
+        vital.loggedAt.year,
+        vital.loggedAt.month,
+        vital.loggedAt.day,
+      );
+      return !day.isBefore(range.start) && !day.isAfter(range.end);
+    }).toList();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Obx(() {
-      final sections = _buildVitalDaySections(controller.vitals);
+      final controller = widget.controller;
       if (controller.vitals.isEmpty && controller.vitalReminders.isEmpty) {
         return Center(
           child: Text(
@@ -851,7 +1166,12 @@ class _VitalsTab extends StatelessWidget {
           ),
         );
       }
+      final filtered = _filtered;
+      final sections = _buildVitalDaySections(filtered);
+      final isFiltering = _preset != _EntryRangePreset.all || _type != null;
+
       return ListView(
+        key: const PageStorageKey('health-hub-vitals'),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 56),
         children: [
           if (controller.vitalReminders.isNotEmpty) ...[
@@ -870,9 +1190,25 @@ class _VitalsTab extends StatelessWidget {
             ),
             const SizedBox(height: 22),
           ],
-          if (sections.isEmpty && controller.vitalReminders.isNotEmpty)
+          if (controller.vitals.isNotEmpty) ...[
+            _EntryFilterBar(
+              preset: _preset,
+              customRange: _customRange,
+              onPresetSelected: _selectPreset,
+              types: controller.vitalTypes,
+              selectedType: _type,
+              onTypeSelected: (type) => setState(() => _type = type),
+              resultCount: filtered.length,
+              resultNoun: 'reading',
+              showCount: isFiltering,
+            ),
+            const SizedBox(height: 16),
+          ],
+          if (sections.isEmpty)
             Text(
-              'No vitals logged yet.',
+              isFiltering
+                  ? 'No readings match this filter.'
+                  : 'No vitals logged yet.',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -1130,10 +1466,11 @@ class _AppointmentsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      if (controller.appointments.isEmpty) {
+      if (controller.appointments.isEmpty &&
+          controller.healthReminders.isEmpty) {
         return Center(
           child: Text(
-            'No doctor appointments yet.',
+            'No appointments or health reminders yet.',
             style: Theme.of(context).textTheme.bodyLarge,
           ),
         );
@@ -1150,8 +1487,25 @@ class _AppointmentsTab extends StatelessWidget {
         ..sort((a, b) => b.appointmentAt.compareTo(a.appointmentAt));
 
       return ListView(
+        key: const PageStorageKey('health-hub-visits'),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 56),
         children: [
+          if (controller.healthReminders.isNotEmpty) ...[
+            Text(
+              'Health reminders',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            const SizedBox(height: 10),
+            ...controller.healthReminders.map(
+              (reminder) => _HealthReminderCard(
+                reminder: reminder,
+                controller: controller,
+              ),
+            ),
+            const SizedBox(height: 22),
+          ],
           _AppointmentsSectionHeader(
             icon: Icons.upcoming_outlined,
             label: 'Upcoming',
@@ -1309,6 +1663,16 @@ class _AppointmentTile extends StatelessWidget {
               ),
             ],
           ),
+          // Below the title rather than beside it — squeezed into the title
+          // row the name, the pill and the menu all competed for the same
+          // line and long names left the pill no room.
+          if (!appointment.isPending) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _AppointmentStatusPill(status: appointment.status),
+            ),
+          ],
           const SizedBox(height: 12),
           _RecordFieldRow(
             icon: Icons.event_outlined,
@@ -1331,20 +1695,133 @@ class _AppointmentTile extends StatelessWidget {
               value: appointment.notes,
             ),
           ],
+          const SizedBox(height: 12),
+          Obx(() {
+            final isMarking =
+                controller.markingAppointmentId.value == appointment.id;
+            // Only after the visit time has passed — you cannot report on a
+            // visit that has not happened yet.
+            final canMark = appointment.hasPassed && !isMarking;
+            return Row(
+              children: [
+                Expanded(
+                  child: _AppointmentStatusButton(
+                    label: 'Attended',
+                    icon: appointment.isAttended
+                        ? Icons.check_circle_rounded
+                        : Icons.check_rounded,
+                    selected: appointment.isAttended,
+                    color: const Color(0xFF3D5308),
+                    onPressed: canMark
+                        ? () => controller.markAppointmentStatus(
+                              appointment,
+                              'attended',
+                            )
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _AppointmentStatusButton(
+                    label: 'Skipped',
+                    icon: appointment.isSkipped
+                        ? Icons.cancel_rounded
+                        : Icons.close_rounded,
+                    selected: appointment.isSkipped,
+                    color: const Color(0xFFB2442E),
+                    onPressed: canMark
+                        ? () => controller.markAppointmentStatus(
+                              appointment,
+                              'skipped',
+                            )
+                        : null,
+                  ),
+                ),
+              ],
+            );
+          }),
+          if (!appointment.hasPassed) ...[
+            const SizedBox(height: 6),
+            Text(
+              'You can mark this once the visit time has passed.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _RecordsTab extends StatelessWidget {
+class _RecordsTab extends StatefulWidget {
   const _RecordsTab({required this.controller});
 
   final HealthHubController controller;
 
   @override
+  State<_RecordsTab> createState() => _RecordsTabState();
+}
+
+class _RecordsTabState extends State<_RecordsTab> {
+  final _searchController = TextEditingController();
+  _EntryRangePreset _preset = _EntryRangePreset.all;
+  DateTimeRange? _customRange;
+  String? _type;
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _selectPreset(_EntryRangePreset preset) async {
+    if (preset == _EntryRangePreset.custom) {
+      final picked = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2020),
+        lastDate: DateTime.now(),
+        initialDateRange: _customRange,
+      );
+      if (picked == null) return;
+      setState(() {
+        _customRange = picked;
+        _preset = preset;
+      });
+      return;
+    }
+    setState(() => _preset = preset);
+  }
+
+  List<HealthRecordNoteModel> get _filtered {
+    final range = _preset.rangeFor(_customRange);
+    final type = _type;
+    final query = _query.trim().toLowerCase();
+    return widget.controller.notes.where((note) {
+      if (type != null && note.type != type) return false;
+      if (range != null) {
+        final day = DateTime(
+          note.createdAt.year,
+          note.createdAt.month,
+          note.createdAt.day,
+        );
+        if (day.isBefore(range.start) || day.isAfter(range.end)) return false;
+      }
+      if (query.isEmpty) return true;
+      // Records are looked up by what they are called, not by when they were
+      // filed, so the title and body carry the search.
+      return note.title.toLowerCase().contains(query) ||
+          note.body.toLowerCase().contains(query) ||
+          note.type.toLowerCase().contains(query);
+    }).toList();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Obx(() {
+      final controller = widget.controller;
       if (controller.notes.isEmpty) {
         return Center(
           child: Text(
@@ -1353,17 +1830,67 @@ class _RecordsTab extends StatelessWidget {
           ),
         );
       }
-      final sections = _buildRecordDaySections(controller.notes);
+      final filtered = _filtered;
+      final sections = _buildRecordDaySections(filtered);
+      final isFiltering = _preset != _EntryRangePreset.all ||
+          _type != null ||
+          _query.trim().isNotEmpty;
+
       return ListView(
+        key: const PageStorageKey('health-hub-records'),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 56),
-        children: sections
-            .map(
+        children: [
+          TextField(
+            controller: _searchController,
+            textInputAction: TextInputAction.search,
+            onChanged: (value) => setState(() => _query = value),
+            decoration: InputDecoration(
+              hintText: 'Search records',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _EntryFilterBar(
+            preset: _preset,
+            customRange: _customRange,
+            onPresetSelected: _selectPreset,
+            types: controller.noteTypes,
+            selectedType: _type,
+            onTypeSelected: (type) => setState(() => _type = type),
+            resultCount: filtered.length,
+            resultNoun: 'record',
+            showCount: isFiltering,
+          ),
+          const SizedBox(height: 16),
+          if (sections.isEmpty)
+            Text(
+              'No records match this search.',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            )
+          else
+            ...sections.map(
               (section) => Padding(
                 padding: const EdgeInsets.only(bottom: 20),
-                child: _RecordDaySection(section: section, controller: controller),
+                child:
+                    _RecordDaySection(section: section, controller: controller),
               ),
-            )
-            .toList(),
+            ),
+        ],
       );
     });
   }
@@ -1729,6 +2256,10 @@ void _openSheet(
       controller.clearAppointmentDraft();
       child = _AppointmentSheet(controller: controller);
       break;
+    case 'health_reminder':
+      controller.clearHealthReminderDraft();
+      child = _HealthReminderSheet(controller: controller);
+      break;
     case 'note':
     default:
       controller.clearNoteDraft();
@@ -1786,6 +2317,21 @@ void _openVitalReminderEditSheet(
     useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _VitalReminderSheet(controller: controller),
+  );
+}
+
+void _openHealthReminderEditSheet(
+  BuildContext context,
+  HealthHubController controller,
+  HealthReminderModel reminder,
+) {
+  controller.startEditHealthReminder(reminder);
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _HealthReminderSheet(controller: controller),
   );
 }
 
@@ -3284,7 +3830,7 @@ class _MedicineHistorySheetState extends State<_MedicineHistorySheet> {
                       final logs = snapshot.data ?? const <MedicineIntakeLogModel>[];
                       return Obx(() {
                         final stats = _MedicineHistoryStats.from(
-                          medicines: widget.controller.medicines.toList(),
+                          medicines: widget.controller.scheduledMedicines,
                           logs: logs,
                           start: range.start,
                           end: range.end,
@@ -3624,4 +4170,955 @@ String _dateTimeLabel(DateTime value) {
   final minute = value.minute.toString().padLeft(2, '0');
   final amPm = value.hour >= 12 ? 'PM' : 'AM';
   return '${value.day} ${months[value.month - 1]} ${value.year}, $hour:$minute $amPm';
+}
+
+/// Create/edit sheet for a general health reminder — an operation, test,
+/// therapy session or follow-up. Either a one-off event on a date, or a
+/// weekly repeat like the vital reminder.
+class _HealthReminderSheet extends StatelessWidget {
+  const _HealthReminderSheet({required this.controller});
+
+  final HealthHubController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final isEditing = controller.editingHealthReminderId.value != null;
+
+    return _HealthSheet(
+      title: isEditing ? 'Edit health reminder' : 'Set health reminder',
+      children: [
+        TextField(
+          controller: controller.healthReminderTitleController,
+          decoration: const InputDecoration(
+            labelText: 'What is it?',
+            hintText: 'Knee surgery, blood test, physio session',
+            prefixIcon: Icon(Icons.medical_information_outlined),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Obx(
+          () => DropdownButtonFormField<String>(
+            initialValue: controller.selectedHealthReminderCategory.value,
+            decoration: const InputDecoration(labelText: 'Type'),
+            items: controller.healthReminderCategories
+                .map((item) => DropdownMenuItem(value: item, child: Text(item)))
+                .toList(),
+            onChanged: (value) {
+              if (value != null) {
+                controller.selectedHealthReminderCategory.value = value;
+              }
+            },
+          ),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          'When?',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+        ),
+        const SizedBox(height: 8),
+        Obx(
+          () => Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _GreenChoiceChip(
+                label: 'One-off date',
+                selected: controller.isHealthReminderOneOff.value,
+                onSelected: (_) =>
+                    controller.isHealthReminderOneOff.value = true,
+              ),
+              _GreenChoiceChip(
+                label: 'Repeats weekly',
+                selected: !controller.isHealthReminderOneOff.value,
+                onSelected: (_) =>
+                    controller.isHealthReminderOneOff.value = false,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Obx(() {
+          if (!controller.isHealthReminderOneOff.value) {
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: List.generate(7, (index) {
+                final weekday = index + 1;
+                return _DayChip(
+                  label: dayNames[index],
+                  selected:
+                      controller.draftHealthReminderDays.contains(weekday),
+                  onTap: () => controller.toggleDraftHealthReminderDay(weekday),
+                );
+              }),
+            );
+          }
+          final date = controller.healthReminderDate.value;
+          return OutlinedButton.icon(
+            onPressed: () => controller.pickHealthReminderDate(context),
+            icon: const Icon(Icons.event_outlined),
+            label: Text(date == null ? 'Pick the date' : _dateOnlyLabel(date)),
+          );
+        }),
+        const SizedBox(height: 18),
+        Text(
+          'Remind me at',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+        ),
+        const SizedBox(height: 8),
+        Obx(
+          () => controller.draftHealthReminderTimes.isEmpty
+              ? Text(
+                  'Add at least one time to be reminded.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                )
+              : Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: controller.draftHealthReminderTimes
+                      .map(
+                        (time) => _VitalReminderTimeChip(
+                          time: time,
+                          onRemove: () => controller
+                              .removeDraftHealthReminderTime(time.id),
+                        ),
+                      )
+                      .toList(),
+                ),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () => controller.addDraftHealthReminderTime(context),
+          icon: const Icon(Icons.add_alarm_outlined),
+          label: const Text('Add time'),
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: controller.healthReminderNotesController,
+          maxLines: 2,
+          decoration: const InputDecoration(
+            labelText: 'Notes',
+            hintText: 'Hospital name, fasting instructions, what to bring',
+          ),
+        ),
+        const SizedBox(height: 16),
+        Obx(
+          () => _SheetSaveButton(
+            label: controller.isSaving.value
+                ? 'Saving...'
+                : (isEditing ? 'Update reminder' : 'Save reminder'),
+            onTap: controller.isSaving.value
+                ? null
+                : controller.saveHealthReminder,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HealthReminderCard extends StatelessWidget {
+  const _HealthReminderCard({required this.reminder, required this.controller});
+
+  final HealthReminderModel reminder;
+  final HealthHubController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final times =
+        reminder.times.map((time) => time.time.format(context)).join(', ');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.surface
+            .withValues(alpha: reminder.isDiscontinued ? 0.7 : 0.94),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.medical_information_outlined,
+                  color: colors.primary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      reminder.title,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w900,
+                          ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text('${reminder.category} · ${reminder.scheduleLabel}'),
+                    if (times.isNotEmpty)
+                      Text(
+                        times,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                      ),
+                  ],
+                ),
+              ),
+              Obx(
+                () => controller.togglingHealthReminderId.value == reminder.id
+                    ? const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      )
+                    : _EntryMenuButton(
+                        leadingActions: [
+                          reminder.isDiscontinued
+                              ? _MenuAction(
+                                  'resume',
+                                  'Resume',
+                                  () => controller.setHealthReminderStopped(
+                                    reminder,
+                                    stopped: false,
+                                  ),
+                                )
+                              : _MenuAction(
+                                  'stop',
+                                  'Stop reminder',
+                                  () => controller.setHealthReminderStopped(
+                                    reminder,
+                                    stopped: true,
+                                  ),
+                                ),
+                        ],
+                        onEdit: () => _openHealthReminderEditSheet(
+                          context,
+                          controller,
+                          reminder,
+                        ),
+                        onDelete: () =>
+                            controller.confirmDeleteHealthReminder(reminder),
+                      ),
+              ),
+            ],
+          ),
+          if (reminder.isDiscontinued) ...[
+            const SizedBox(height: 10),
+            _DiscontinuedBadge(date: reminder.discontinuedAt!),
+          ],
+          if (reminder.notes.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              reminder.notes,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Manage-medicines sheet: edit, discontinue, resume or delete without
+/// scrolling past a week of dose checklists to reach them.
+Future<void> _openManageMedicinesSheet(
+  BuildContext context,
+  HealthHubController controller,
+) {
+  final colors = Theme.of(context).colorScheme;
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) {
+      return FractionallySizedBox(
+        heightFactor: 0.85,
+        child: Container(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+            border: Border.all(color: colors.outlineVariant),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 42,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: colors.outlineVariant,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Your medicines',
+                              style: Theme.of(context).textTheme.headlineSmall,
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Get.back<void>(),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Edit, discontinue, resume or delete a medicine.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Obx(
+                    () => controller.scheduledMedicines.isEmpty
+                        ? Center(
+                            child: Text(
+                              'No medicines yet.',
+                              style: Theme.of(context).textTheme.bodyLarge,
+                            ),
+                          )
+                        : ListView(
+                            padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                            physics: const BouncingScrollPhysics(),
+                            children: controller.scheduledMedicines
+                                .map(
+                                  (medicine) => _MedicineManageCard(
+                                    medicine: medicine,
+                                    controller: controller,
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Shows whether a past visit was attended or skipped.
+/// Attended / Skipped choice. The chosen one fills solid in its own colour
+/// while the other stays a plain outline, so the current state is readable
+/// from the buttons themselves rather than only from the pill above.
+class _AppointmentStatusButton extends StatelessWidget {
+  const _AppointmentStatusButton({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.color,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final Color color;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    if (selected) {
+      return FilledButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon),
+        label: Text(label),
+        style: FilledButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+          // Keep the fill even while disabled — a past visit that is already
+          // marked must still look marked, not greyed out.
+          disabledBackgroundColor: color.withValues(alpha: 0.55),
+          disabledForegroundColor: Colors.white,
+          textStyle: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      );
+    }
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon),
+      label: Text(label),
+    );
+  }
+}
+
+class _AppointmentStatusPill extends StatelessWidget {
+  const _AppointmentStatusPill({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final isAttended = status == 'attended';
+    final color =
+        isAttended ? const Color(0xFF3D5308) : const Color(0xFFB2442E);
+
+    return Container(
+      margin: const EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isAttended ? Icons.check_circle_rounded : Icons.cancel_rounded,
+            size: 14,
+            color: color,
+          ),
+          const SizedBox(width: 5),
+          Text(
+            isAttended ? 'Attended' : 'Skipped',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w800,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _openLogMedicineSheet(
+  BuildContext context,
+  HealthHubController controller,
+) {
+  final colors = Theme.of(context).colorScheme;
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) {
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Container(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+            border: Border.all(color: colors.outlineVariant),
+          ),
+          child: SafeArea(
+            top: false,
+            child: _LogMedicineSheet(controller: controller),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Quick entry for a dose taken outside any schedule — a painkiller, a one-off
+/// injection. Optimised for speed: name (autocompleting from what has been
+/// logged before), when, and why.
+class _LogMedicineSheet extends StatefulWidget {
+  const _LogMedicineSheet({required this.controller});
+
+  final HealthHubController controller;
+
+  @override
+  State<_LogMedicineSheet> createState() => _LogMedicineSheetState();
+}
+
+class _LogMedicineSheetState extends State<_LogMedicineSheet> {
+  final _nameController = TextEditingController();
+  final _doseController = TextEditingController();
+  final _noteController = TextEditingController();
+  String _form = 'Tablet';
+  DateTime _takenAt = DateTime.now();
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _doseController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickTakenAt() async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _takenAt,
+      firstDate: now.subtract(const Duration(days: 365)),
+      lastDate: now,
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_takenAt),
+    );
+    if (time == null || !mounted) return;
+    setState(() {
+      _takenAt =
+          DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final names = widget.controller.asNeededMedicineNames;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 42,
+              height: 5,
+              decoration: BoxDecoration(
+                color: colors.outlineVariant,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Log medicine',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'For something taken as needed — a painkiller, an injection. '
+            'No reminder is set for these.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+          ),
+          const SizedBox(height: 18),
+          // Autocomplete rather than a plain field: reusing the same spelling
+          // is what makes "taken 11 times this month" countable at all.
+          Autocomplete<String>(
+            optionsBuilder: (value) {
+              final query = value.text.trim().toLowerCase();
+              if (query.isEmpty) return names;
+              return names.where(
+                (name) => name.toLowerCase().contains(query),
+              );
+            },
+            onSelected: (value) => _nameController.text = value,
+            fieldViewBuilder: (context, textController, focusNode, onSubmit) {
+              // Autocomplete owns its controller, so mirror it into ours.
+              textController.addListener(
+                () => _nameController.text = textController.text,
+              );
+              return TextField(
+                controller: textController,
+                focusNode: focusNode,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Medicine name',
+                  hintText: 'e.g. Panadol',
+                  border: OutlineInputBorder(),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _form,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Form',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: widget.controller.medicineForms
+                      .map(
+                        (form) => DropdownMenuItem(
+                          value: form,
+                          child: Text(form),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) =>
+                      setState(() => _form = value ?? _form),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _doseController,
+                  decoration: const InputDecoration(
+                    labelText: 'Dose',
+                    hintText: 'e.g. 500mg',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _pickTakenAt,
+            icon: const Icon(Icons.schedule_rounded),
+            label: Text('Taken at ${_dateTimeLabel(_takenAt)}'),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'Why did you take it?',
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: widget.controller.asNeededReasons
+                .map(
+                  (reason) => _GreenChoiceChip(
+                    label: reason,
+                    selected:
+                        _noteController.text.trim().toLowerCase() ==
+                            reason.toLowerCase(),
+                    onSelected: (_) => setState(() {
+                      // Tapping the active chip clears it, so a wrong tap is
+                      // undone without reaching for the keyboard.
+                      _noteController.text =
+                          _noteController.text.trim().toLowerCase() ==
+                                  reason.toLowerCase()
+                              ? ''
+                              : reason;
+                    }),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _noteController,
+            maxLines: 2,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Note',
+              hintText: 'e.g. headache after work',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Obx(
+            () => SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: widget.controller.isLoggingAsNeeded.value
+                    ? null
+                    : () => widget.controller.logAsNeededDose(
+                          name: _nameController.text,
+                          form: _form,
+                          dose: _doseController.text,
+                          note: _noteController.text,
+                          takenAt: _takenAt,
+                        ),
+                child: widget.controller.isLoggingAsNeeded.value
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Save log'),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One as-needed medicine, summarised by how often it was needed rather than
+/// by a taken/missed checklist — for these the clinically useful number is
+/// frequency, which is also what a doctor reads off the exported history.
+class _AsNeededMedicineCard extends StatelessWidget {
+  const _AsNeededMedicineCard({
+    required this.medicine,
+    required this.controller,
+  });
+
+  final MedicineReminderModel medicine;
+  final HealthHubController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final month = controller.asNeededCountFor(medicine.id);
+    final week = controller.asNeededCountFor(medicine.id, days: 7);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.healing_outlined, color: colors.primary),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      medicine.name,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        if (medicine.dose.isNotEmpty) medicine.dose,
+                        medicine.form,
+                      ].join(' · '),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    _openAsNeededHistorySheet(context, controller, medicine),
+                child: const Text('History'),
+              ),
+              // Deleting the medicine removes every dose logged against it,
+              // which is why it lives behind a menu rather than next to the
+              // per-entry delete inside the history sheet.
+              IconButton(
+                tooltip: 'Delete',
+                icon: const Icon(Icons.delete_outline_rounded),
+                onPressed: () => controller.confirmDeleteMedicine(medicine),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _AsNeededStat(label: 'Last 7 days', value: '$week'),
+              const SizedBox(width: 10),
+              _AsNeededStat(label: 'Last 30 days', value: '$month'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AsNeededStat extends StatelessWidget {
+  const _AsNeededStat({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHighest.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$value ${value == '1' ? 'time' : 'times'}',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _openAsNeededHistorySheet(
+  BuildContext context,
+  HealthHubController controller,
+  MedicineReminderModel medicine,
+) {
+  final colors = Theme.of(context).colorScheme;
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) {
+      return FractionallySizedBox(
+        heightFactor: 0.85,
+        child: Container(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+            border: Border.all(color: colors.outlineVariant),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Obx(() {
+              final logs = controller.asNeededLogsFor(medicine.id);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 42,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: colors.outlineVariant,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          medicine.name,
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${logs.length} ${logs.length == 1 ? 'dose' : 'doses'} logged',
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: logs.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Nothing logged yet.',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+                            itemCount: logs.length,
+                            itemBuilder: (context, index) {
+                              final log = logs[index];
+                              return ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                  Icons.check_circle_rounded,
+                                  color: colors.primary,
+                                ),
+                                title: Text(
+                                  _dateTimeLabel(log.takenAt ?? log.createdAt),
+                                ),
+                                subtitle: log.note.isEmpty
+                                    ? null
+                                    : Text(log.note),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.delete_outline_rounded),
+                                  onPressed: () => controller
+                                      .confirmDeleteAsNeededLog(log),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              );
+            }),
+          ),
+        ),
+      );
+    },
+  );
 }

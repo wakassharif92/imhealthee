@@ -10,6 +10,7 @@ import '../../../core/widgets/hero_page_title.dart';
 import '../../../data/models/analysis_model.dart';
 import '../controllers/ai_controller.dart';
 import 'ai_summary_view.dart';
+import 'insight_loading_state.dart';
 
 class AIAnalysisView extends GetView<AIController> {
   const AIAnalysisView({Key? key}) : super(key: key);
@@ -116,7 +117,7 @@ class AIAnalysisView extends GetView<AIController> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            'Save comparisons of your habits over time and keep every answer in one place.',
+                            'Get a full review of how you have actually been eating this past week — what kind of diet it adds up to, what is missing, and exactly what to change. Each review picks up from the last one.',
                             style:
                                 Theme.of(context).textTheme.bodyLarge?.copyWith(
                                       height: 1.35,
@@ -124,82 +125,14 @@ class AIAnalysisView extends GetView<AIController> {
                           ),
                           const SizedBox(height: 18),
                           _PromptButton(
-                            label: "Today's insights",
+                            label: 'Review my last 7 days',
                             isLoading: controller.actionInProgress.value ==
-                                'today_insight',
+                                AppConstants.analysisDietReview,
                             onTap: () => _handlePromptAction(
                               context,
-                              "Today's insight",
-                              controller.runTodayInsight,
-                              () => controller.unavailableReasonForDailyInsight(
-                                date: DateTime.now(),
-                                label: 'today',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          _PromptButton(
-                            label: "Yesterday's insights",
-                            isLoading: controller.actionInProgress.value ==
-                                'yesterday_insight',
-                            onTap: () => _handlePromptAction(
-                              context,
-                              "Yesterday's insight",
-                              controller.runYesterdayInsight,
-                              () => controller.unavailableReasonForDailyInsight(
-                                date: DateTime.now().subtract(
-                                  const Duration(days: 1),
-                                ),
-                                label: 'yesterday',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          _PromptButton(
-                            label: 'Compare this week to previous week',
-                            isLoading: controller.actionInProgress.value ==
-                                AppConstants.analysisWeekly,
-                            onTap: () => _handlePromptAction(
-                              context,
-                              'This week vs previous week',
-                              () => controller.runComparison(
-                                AppConstants.analysisWeekly,
-                              ),
-                              () => controller.unavailableReasonForComparison(
-                                AppConstants.analysisWeekly,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          _PromptButton(
-                            label: 'Compare this month to previous month',
-                            isLoading: controller.actionInProgress.value ==
-                                AppConstants.analysisMonthly,
-                            onTap: () => _handlePromptAction(
-                              context,
-                              'This month vs previous month',
-                              () => controller.runComparison(
-                                AppConstants.analysisMonthly,
-                              ),
-                              () => controller.unavailableReasonForComparison(
-                                AppConstants.analysisMonthly,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          _PromptButton(
-                            label: 'Compare this year to previous year',
-                            isLoading: controller.actionInProgress.value ==
-                                AppConstants.analysisYearly,
-                            onTap: () => _handlePromptAction(
-                              context,
-                              'This year vs previous year',
-                              () => controller.runComparison(
-                                AppConstants.analysisYearly,
-                              ),
-                              () => controller.unavailableReasonForComparison(
-                                AppConstants.analysisYearly,
-                              ),
+                              'Diet review',
+                              controller.runDietReview,
+                              controller.unavailableReasonForDietReview,
                             ),
                           ),
                         ],
@@ -443,7 +376,7 @@ Future<void> _showPendingAnalysisSheet({
                   Widget body;
                   final error = snapshot.error;
                   if (isLoading) {
-                    body = const Center(child: AppLoader());
+                    body = const Center(child: InsightLoadingState());
                   } else if (error != null) {
                     body = SingleChildScrollView(
                       child: EmptyState(

@@ -4,18 +4,19 @@ import 'package:get/get.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/constants/macro_education.dart';
 import '../../../core/utils/date_utils.dart';
-import '../../../core/utils/meal_timing_analyzer.dart';
 import '../../../core/widgets/announcement_banner.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../data/models/analysis_model.dart';
 import '../../../core/widgets/app_loader.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/hero_page_title.dart';
+import '../../../core/widgets/meal_timing_section.dart';
 import '../../../data/models/account_profile_model.dart';
 import '../../../data/models/food_entry_model.dart';
 import '../../../data/models/nutrition_targets_model.dart';
 import '../../../data/models/nutrition_totals_model.dart';
 import '../../ai/controllers/ai_controller.dart';
+import '../../ai/views/insight_loading_state.dart';
 import '../controllers/food_controller.dart';
 import 'add_food_view.dart';
 import 'macro_breakdown_sheet.dart';
@@ -415,7 +416,7 @@ class _DailyNutritionStatsCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Required vs actual',
+                      'Required vs actual nutrition',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
@@ -1541,7 +1542,7 @@ Future<void> _showDailyInsightsSheet({
                   Widget body;
                   final error = snapshot.error;
                   if (isLoading) {
-                    body = const Center(child: AppLoader());
+                    body = const Center(child: InsightLoadingState());
                   } else if (error != null) {
                     body = SingleChildScrollView(
                       child: _InsightErrorState(message: '$error'),
@@ -1592,47 +1593,21 @@ Future<void> _showDailyInsightsSheet({
                           ),
                           const SizedBox(height: 18),
                           _DailyLogTimeline(entries: entries),
-                          if (targets != null) ...[
-                            const SizedBox(height: 12),
-                            _DailyInsightNutritionBlock(
-                              entries: entries,
-                              targets: targets,
-                            ),
-                          ],
                           const SizedBox(height: 12),
                           _InsightInfoRow(
                             icon: Icons.favorite_border_rounded,
-                            title: 'Whole day review',
+                            title: 'Whole Day Insight',
                             value: details.healthyOrNotReason.trim().isEmpty
                                 ? 'No day review available yet.'
                                 : details.healthyOrNotReason,
                           ),
                           const SizedBox(height: 12),
-                          _MealTimingBlock(entries: entries),
+                          MealTimingSection(entries: entries),
                           const SizedBox(height: 12),
                           _DailyInsightTotalsBlock(
                             entries: entries,
                             targets: targets,
                           ),
-                          if (details.suggestion.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            _InsightInfoRow(
-                              icon: Icons.tips_and_updates_outlined,
-                              title: 'Suggestion',
-                              value: details.suggestion,
-                            ),
-                          ],
-                          if (analysis != null ||
-                              details.atomAiSays.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            _InsightInfoRow(
-                              icon: Icons.auto_awesome_outlined,
-                              title: 'Food and drinks review',
-                              value: details.atomAiSays.isNotEmpty
-                                  ? details.atomAiSays
-                                  : analysis!.result,
-                            ),
-                          ],
                           const SizedBox(height: 16),
                           Container(
                             width: double.infinity,
@@ -1692,246 +1667,6 @@ Future<void> _showDailyInsightsSheet({
       );
     },
   );
-}
-
-class _DailyInsightNutritionBlock extends StatelessWidget {
-  const _DailyInsightNutritionBlock({
-    required this.entries,
-    required this.targets,
-  });
-
-  final List<FoodEntryModel> entries;
-  final NutritionTargetsModel targets;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final actuals = NutritionTotalsEstimator.fromEntries(entries);
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.monitor_heart_outlined, color: colors.primary),
-              const SizedBox(width: 12),
-              Text(
-                'Required vs actual',
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: colors.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _TappableMetricLine(
-            label: 'Calories',
-            actual: actuals.caloriesKcal,
-            target: targets.caloriesKcal,
-            unit: 'kcal',
-            onTap: () => showMacroBreakdownSheet(
-              context: context,
-              macro: MacroType.calories,
-              targetValue: targets.caloriesKcal,
-              entriesLoader: () async => entries,
-            ),
-          ),
-          _TappableMetricLine(
-            label: 'Protein',
-            actual: actuals.proteinGrams,
-            target: targets.proteinGrams,
-            unit: 'g',
-            onTap: () => showMacroBreakdownSheet(
-              context: context,
-              macro: MacroType.protein,
-              targetValue: targets.proteinGrams,
-              entriesLoader: () async => entries,
-            ),
-          ),
-          _TappableMetricLine(
-            label: 'Carbs',
-            actual: actuals.carbsGrams,
-            target: targets.carbsGrams,
-            unit: 'g',
-            onTap: () => showMacroBreakdownSheet(
-              context: context,
-              macro: MacroType.carbs,
-              targetValue: targets.carbsGrams,
-              entriesLoader: () async => entries,
-            ),
-          ),
-          _TappableMetricLine(
-            label: 'Fat',
-            actual: actuals.fatGrams,
-            target: targets.fatGrams,
-            unit: 'g',
-            onTap: () => showMacroBreakdownSheet(
-              context: context,
-              macro: MacroType.fat,
-              targetValue: targets.fatGrams,
-              entriesLoader: () async => entries,
-            ),
-          ),
-          Text(
-            'Water: ${actuals.waterMl} / ${targets.waterMl} ml',
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 2),
-          Text(
-            'Meals logged: ${actuals.mealCount}. Drinks logged: ${actuals.drinkCount}.',
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          if (actuals.mealCount < 3) ...[
-            const SizedBox(height: 2),
-            Text(
-              'Meal guidance: log at least 3 meals for a complete day review.',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _MealTimingBlock extends StatelessWidget {
-  const _MealTimingBlock({required this.entries});
-
-  final List<FoodEntryModel> entries;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final report = MealTimingAnalyzer.analyze(entries);
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHighest.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.schedule_outlined, color: colors.primary),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Meal timing',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            report.overallSummary,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  height: 1.4,
-                ),
-          ),
-          for (final issue in report.issues) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.surface.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: colors.outlineVariant),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    issue.headline,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    issue.detail,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                          height: 1.35,
-                        ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    issue.advice,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          height: 1.4,
-                        ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _TappableMetricLine extends StatelessWidget {
-  const _TappableMetricLine({
-    required this.label,
-    required this.actual,
-    required this.target,
-    required this.unit,
-    required this.onTap,
-  });
-
-  final String label;
-  final int actual;
-  final int target;
-  final String unit;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '$label: $actual / $target $unit',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colors.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: colors.primary.withValues(alpha: 0.7),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _DailyLogTimeline extends StatelessWidget {
@@ -2336,7 +2071,10 @@ class _FoodInsightDetails {
     );
     return _FoodInsightDetails(
       healthLabel: estimate.healthLabel,
-      healthyOrNotReason: estimate.healthSummary,
+      // The sheet now only shows healthyOrNotReason, so the suggestion is
+      // folded in here too — otherwise it would silently disappear in this
+      // no-AI-analysis-yet fallback path.
+      healthyOrNotReason: '${estimate.healthSummary} ${estimate.suggestion}',
       suggestion: estimate.suggestion,
       estimatedCalories: '${estimate.calorieEstimate} kcal',
       estimatedProtein: estimate.estimatedProtein,

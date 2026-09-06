@@ -69,6 +69,17 @@ type AtomAiRequest =
       nutrition_actuals?: NutritionActualsPayload;
     }
   | {
+      type: "diet_review";
+      period_label?: string;
+      day_count?: number;
+      entries?: FoodEntryPayload[];
+      nutrition_targets?: NutritionTargetsPayload;
+      nutrition_actuals?: NutritionActualsPayload;
+      // Past diet reviews, newest first, so each new review continues the
+      // coaching thread instead of restarting from scratch.
+      previous_reviews?: Array<{ date?: string; summary?: string }>;
+    }
+  | {
       type: "comparison";
       current_label?: string;
       previous_label?: string;
@@ -87,6 +98,39 @@ type AtomAiRequest =
       // Local time-of-day, e.g. "14:32". Provided only for today-adherence
       // checks so the model can reason about what's already due vs upcoming.
       current_time?: string | null;
+    }
+  | {
+      type: "meal_plan_check";
+      title?: string | null;
+      day_label?: string | null;
+      purpose?: string | null;
+      notes?: string | null;
+      items?: Array<{
+        id?: string;
+        meal_type?: string;
+        time?: string;
+        description?: string;
+        days_label?: string;
+      }>;
+      nutrition_targets?: NutritionTargetsPayload;
+    }
+  | {
+      type: "meal_plan_week_check";
+      title?: string | null;
+      purpose?: string | null;
+      notes?: string | null;
+      week_label?: string | null;
+      days?: Array<{
+        date_key?: string;
+        day_label?: string;
+        items?: Array<{
+          id?: string;
+          meal_type?: string;
+          time?: string;
+          description?: string;
+        }>;
+      }>;
+      nutrition_targets?: NutritionTargetsPayload;
     }
   | {
       type: "routine_plan_review";
@@ -110,6 +154,41 @@ type StructuredInsight = {
   estimated_carbs: string;
   estimated_fat: string;
   atom_ai_says: string;
+};
+
+type MealPlanCheckResponse = {
+  score: number;
+  potential_score: number;
+  tag: string;
+  review: string;
+  items: Array<{
+    id: string;
+    calories_kcal: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+  }>;
+};
+
+type MealPlanWeekCheckResponse = {
+  score: number;
+  potential_score: number;
+  tag: string;
+  review: string;
+  days: Array<{
+    date_key: string;
+    score: number;
+    potential_score: number;
+    tag: string;
+    review: string;
+  }>;
+  items: Array<{
+    id: string;
+    calories_kcal: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+  }>;
 };
 
 type FoodScanResponse = {
@@ -146,12 +225,12 @@ const developerPrompt = [
   "Use this exact shape:",
   '{"health_label":"Looks healthy","healthy_or_not_reason":"...","suggestion":"...","estimated_calories":"...","estimated_protein":"...","estimated_carbs":"...","estimated_fat":"...","atom_ai_says":"..."}',
   "health_label must be a short label only, such as Looks healthy, Balanced, Unhealthy, Heavier meal, or Light meal.",
-  "When target and actual nutrition numbers are both provided, health_label must reflect how far actual is from target, not just the food choices in isolation. If any of calories, carbs, or fat is roughly 20% or more above target, do not use Looks healthy or Balanced — use Heavier meal or Unhealthy instead, and say which macro is over. Only use Looks healthy or Balanced when calories, carbs, and fat are all reasonably close to target (within about 20%, above or below).",
-  "healthy_or_not_reason should be a concise explanation that justifies the exact health_label chosen — if the label is Heavier or Unhealthy, name the specific macro(s) that are over target and by roughly how much; if it is Looks healthy or Balanced, briefly say why (e.g. which macros were close to target, or which food choices were genuinely good).",
-  "suggestion should be specific and easy to act on. For daily reviews, write 2-4 short action points. Every macro that is significantly over target (roughly 20%+) must get its own point explaining what to moderate or swap next time — do not only list what to add for macros that are under target. If everything is within a reasonable range, say that plainly instead of inventing advice.",
+  "When target and actual nutrition numbers are both provided, health_label must reflect how far actual is from target, not just the food choices in isolation. If any of calories, carbs, or fat is roughly 20% or more above target, do not use Looks healthy or Balanced — use Heavier meal or Unhealthy instead, and say which macro is over. Only use Looks healthy or Balanced when calories, carbs, and fat are all reasonably close to target (within about 20%, above or below). For a diet_review request, ignore this rule and follow the health_label rules given in the user message instead — those also account for protein and water falling short, which this rule does not.",
+  "healthy_or_not_reason should be a concise explanation that justifies the exact health_label chosen — if the label is Heavier or Unhealthy, name the specific macro(s) that are over target and by roughly how much; if it is Looks healthy or Balanced, briefly say why (e.g. which macros were close to target, or which food choices were genuinely good). This applies to a single food/drink entry request. For a daily_summary request, ignore 'concise' — follow the much more detailed healthy_or_not_reason instructions given in the user message instead, since that field is the only thing shown to the user there.",
+  "suggestion should be specific and easy to act on for a single food/drink entry request. For a daily_summary request, follow the suggestion instructions given in the user message instead (kept short there, for backward compatibility only — not shown to the user).",
   "estimated_calories must be an estimated calorie string like 450-600 kcal, 900-1200 kcal, or 0-20 kcal for low-calorie drinks.",
   "estimated_protein, estimated_carbs, and estimated_fat must be short estimated macro strings like 25-35 g, 60-80 g, or 0-2 g.",
-  "atom_ai_says should be warm and clear, and must actually judge the food, not just restate it. For a single entry, use 2-4 concise sentences. For daily reviews, include headings Food review and Drinks review; for each distinct food or drink, briefly say whether it's a good, moderate, or less ideal choice for the day and why (e.g. a fried, rice-heavy, or sugary item vs. a fiber- or protein-rich one) rather than only listing the name and amount, then mention every provided log at least once and include full required-vs-actual detail.",
+  "atom_ai_says should be warm and clear, and must actually judge the food, not just restate it, for a single food/drink entry request — use 2-4 concise sentences. For a daily_summary request, follow the atom_ai_says instructions given in the user message instead (kept short there, for backward compatibility only — not shown to the user).",
   "When nutrition target and actual payloads are provided, discuss required vs actual calories, protein, carbs, fat, and water.",
   "Never contradict provided nutrition_actuals. If water_ml is greater than 0, do not say no water was logged. Say the exact actual water compared with target.",
   "Meals and drinks must stay separate: drinks are not meals, but daily reviews should analyze every meal and every drink together with clear Food and Drinks sections.",
@@ -210,6 +289,22 @@ Deno.serve(async (request) => {
         (provider) => generateMealPlanReview(body, provider),
       );
       return jsonResponse({ result });
+    }
+
+    if (body.type === "meal_plan_check") {
+      const parsed = await runWithProviders(
+        providers,
+        (provider) => handleMealPlanCheck(body, provider),
+      );
+      return jsonResponse(parsed);
+    }
+
+    if (body.type === "meal_plan_week_check") {
+      const parsed = await runWithProviders(
+        providers,
+        (provider) => handleMealPlanWeekCheck(body, provider),
+      );
+      return jsonResponse(parsed);
     }
 
     if (body.type === "routine_plan_review") {
@@ -440,7 +535,15 @@ async function generateEmotionSupport(
 
 function insightMaxTokens(type: AtomAiRequest["type"]): number {
   if (type === "daily_summary") {
-    return 1200;
+    // healthy_or_not_reason now carries the entire insight (macro
+    // breakdown, food/drink judgment, timing, alternatives, and benefits)
+    // in one field instead of being split across three, so it needs more
+    // room than before.
+    return 1500;
+  }
+  if (type === "diet_review") {
+    // A whole-week review carrying the full consultation in one field.
+    return 1800;
   }
   if (type === "comparison") {
     return 640;
@@ -551,16 +654,75 @@ function buildUserPrompt(body: AtomAiRequest): string {
       `Entries:\n${entries || "No food or drink logs were provided."}`,
       ...nutritionLines,
       "Some food or drink names may be multilingual, regional, transliterated, or spelled informally.",
-      "First, compare each of calories, carbs, and fat in nutrition_actuals against nutrition_targets and work out the percent over or under target for each. Then judge the overall day as healthy, balanced, unhealthy, light, or heavier based on that — a day where calories and/or carbs are roughly 20% or more above target is Heavier or Unhealthy, not Looks healthy or Balanced, even if the individual foods sound ordinary. Say explicitly which macro(s) pushed the day over, with the actual vs target numbers.",
-      "Give a full required vs actual breakdown for calories, protein, carbs, fat, and water.",
-      "Count meals separately from drinks. If fewer than 3 meals are logged, say that at least 3 meals should be logged for a complete day review.",
-      "Use separate Food and Drinks sections in atom_ai_says.",
-      "In Food review, don't just list what was eaten — for each distinct food, say plainly whether it was a good choice, an okay choice, or a less ideal choice for today, and the simple everyday reason why (e.g. 'the fries and white rice are a lot of refined carbs and fried fat for one day' or 'the dal is a good source of plant protein and fiber'). If the same food repeats, say so once and note the repetition adds up.",
-      "In Drinks review, mention every drink log by name and amount, then judge hydration quality, caffeine, sugar, dairy, alcohol, and water intake. If an energy drink, soda, or sugary drink was logged late at night, call that out specifically — caffeine or sugar late at night can disrupt sleep on top of the calories.",
-      "Each entry above includes its logged time. Pay attention to meal timing: flag a meal logged late at night (roughly 11pm-5am) as close to typical sleep hours and explain why eating that late can affect digestion and sleep quality; flag a first meal of the day logged after about 11am as a late start that can leave someone low on energy; flag any gap of 5+ hours between two meals as long enough to risk a blood sugar dip and overeating at the next meal. Only mention timing issues that actually appear in the logged times — do not invent one if the timing looks normal, and say so briefly instead.",
-      "healthy_or_not_reason must summarize the whole day, not just one meal. It must mention meal count, drink count, exactly which macros are over or under target and by roughly how much, water/hydration status, and any meal-timing pattern worth noting. If everything looked genuinely good, say clearly what was done right (e.g. balanced macros, good protein sources, well-spaced meals) so the user knows what to repeat.",
-      "suggestion must be clearer than a single sentence. Include concrete next steps: for every macro significantly over target, name it and suggest a specific swap or portion change (not just praise); for anything under target, say what to add; mention how much water remains if relevant; and if a timing issue was flagged, give a specific timing adjustment (e.g. 'try to have dinner by 9pm instead of midnight').",
-      "Write like a caring, knowledgeable nutritionist explaining things simply to a patient who has never studied nutrition — plain words, short sentences, practical and specific, encouraging rather than judgmental, but still honest about what needs to change. Keep it clear that everything is estimated.",
+      "First, compare each of calories, carbs, and fat in nutrition_actuals against nutrition_targets and work out the percent over or under target for each. A day where calories and/or carbs are roughly 20% or more above target is Heavier or Unhealthy for health_label, not Looks healthy or Balanced, even if the individual foods sound ordinary.",
+      "Count meals separately from drinks. If fewer than 3 meals are logged, note that at least 3 meals should be logged for a complete day review.",
+      "Each entry above includes its logged time. Pay attention to meal timing: a meal logged late at night (roughly 11pm-5am) is close to typical sleep hours and can affect digestion and sleep quality; a first meal of the day logged after about 11am is a late start that can leave someone low on energy; a gap of 5+ hours between two meals is long enough to risk a blood sugar dip and overeating at the next meal. Only mention a timing pattern that actually appears in the logged times — never invent one.",
+      "healthy_or_not_reason is the ONLY field shown to the user in the app — the whole insight lives here now, so it must be one complete, flowing consultation, written like a caring, knowledgeable nutritionist explaining things simply to a patient who has never studied nutrition (plain words, short sentences, warm and encouraging but still honest, the way it would sound if the patient just told you everything they ate today and you were talking them through it). Cover all of the following, woven together as natural prose — not a rigid checklist with headers:\n1. The required-vs-actual picture: calories, protein, carbs, fat, and water, and which macro(s) pushed the day over or left it under target, by roughly how much.\n2. Go through what was actually eaten and drunk and say plainly which choices were good, which were less ideal, and the simple everyday reason why (e.g. 'the dal is a great plant protein and fiber source' or 'the fries and white rice added a lot of refined carbs and fried fat today'). Cover drinks the same way — hydration, caffeine, sugar, dairy, alcohol.\n3. Any meal-timing pattern worth noting, explained in plain terms, only if one genuinely appears in the logged times.\n4. For anything that was NOT a good choice: say specifically what to do INSTEAD next time — a concrete swap, portion change, or timing adjustment, never vague advice — and briefly explain what continuing that pattern regularly (not just today) could lead to, like steadier energy vs. energy crashes, weight management, sleep quality, or blood sugar swings. Stay realistic and supportive, never alarmist — this is about a repeated pattern, not a single day.\n5. For anything that WAS a good choice: say specifically why it helped (e.g. 'the grilled chicken and salad gave steady energy without excess fat') so the user knows exactly what to keep repeating.\nIf the whole day genuinely looked good, say so plainly and clearly state what to keep doing — don't invent problems that aren't there. Make it specific to today's actual logs and numbers, never generic filler advice.",
+      "suggestion and atom_ai_says are kept only for backward compatibility and are never shown to the user — for both, write exactly one short plain sentence restating the single most important takeaway from healthy_or_not_reason.",
+    ].join("\n");
+  }
+
+  if (body.type === "diet_review") {
+    const entries = (body.entries ?? [])
+      .map((entry, index) => {
+        const text = normalizeText(entry.text);
+        const entryType = normalizeText(entry.entry_type) || "food";
+        const drinkAmount = entry.drink_amount_ml
+          ? `, ${entry.drink_amount_ml} ml`
+          : "";
+        const time = entry.created_at ? `, ${entry.created_at}` : "";
+        const macros = typeof entry.estimated_calories_kcal === "number"
+          ? `, ${entry.estimated_calories_kcal} kcal, P ${
+            entry.estimated_protein_g ?? "?"
+          } g, C ${entry.estimated_carbs_g ?? "?"} g, F ${
+            entry.estimated_fat_g ?? "?"
+          } g`
+          : "";
+        return `${index + 1}. [${entryType}] ${
+          text || "No item description"
+        } (${time}${drinkAmount}${macros})`;
+      })
+      .join("\n");
+
+    const priorReviews = (body.previous_reviews ?? [])
+      .map((review, index) => {
+        const date = normalizeText(review.date);
+        const summary = normalizeText(review.summary);
+        if (!summary) return "";
+        return `${index + 1}. ${date ? `(${date}) ` : ""}${summary}`;
+      })
+      .filter((line) => line !== "")
+      .join("\n");
+
+    const nutritionLines = nutritionContextLines(
+      body.nutrition_targets,
+      body.nutrition_actuals,
+    );
+
+    return [
+      `Review this user's overall eating pattern across ${
+        body.day_count ?? 7
+      } days (${body.period_label ?? "recent days"}).`,
+      `All food and drink logs in that window:\n${
+        entries || "No food or drink logs were provided."
+      }`,
+      ...nutritionLines,
+      "The nutrition numbers above are daily targets alongside the totals across this whole window — divide the totals by the number of days when you talk about a typical day, and be clear you are describing an average day, not one day.",
+      "Some food or drink names may be multilingual, regional, transliterated, or spelled informally.",
+      priorReviews
+        ? `Your previous diet reviews for this user, newest first:\n${priorReviews}\nThis is a continuing conversation: open by referring back to what you told them last time, say plainly whether the logs show they actually acted on it (which parts improved, which did not), and then build the new guidance on top of that instead of repeating the same advice from scratch.`
+        : "This is your first diet review for this user, so introduce the pattern you're seeing from scratch and set a clear starting point they can be measured against next time.",
+      "healthy_or_not_reason is the ONLY field shown to the user in the app — the entire review lives there, so write it as one complete, flowing consultation from a caring, knowledgeable nutritionist who has just looked over this person's whole week of eating (plain words, short sentences, warm and encouraging but honest). Cover all of the following as natural prose, not a checklist with headers:",
+      "1. Name the kind of diet this actually is, in everyday language, based on what they really ate — e.g. carb-heavy and fried-food leaning, protein-light and mostly bread and rice, home-cooked and fairly balanced, high on sugary drinks, very low variety, mostly late-night eating. Point at the specific foods and repeats in the logs that make you say that.",
+      "2. Say clearly what is short or missing in this pattern — protein, fiber, vegetables and fruit, water, variety, regular meal timing, whichever genuinely apply — and roughly how far off they are, using the target numbers.",
+      "3. Explain how to fill those gaps with real, everyday food they can actually get: name specific foods and simple swaps that fit the cuisine already visible in their logs, and say what a balanced day would look like for them.",
+      "4. Be honest about where this leads if the same routine continues for months, in plain terms and without scaring them — for example steady weight gain, low energy and afternoon crashes, poor sleep from late heavy meals, weaker muscle from too little protein, or the strain that constant sugary drinks put on the body over time. Frame it as what the pattern trends toward, not a diagnosis or a prediction about their health.",
+      "5. Whatever they are genuinely doing well, name it specifically and explain why it is worth keeping — the actual benefit it gives them — so the good habits get reinforced, not just the problems corrected. If the overall pattern is genuinely healthy, make that the main message, explain exactly why it works, and tell them what to protect as life gets busier.",
+      "Never invent foods, numbers, or problems that are not in the logs. If there are too few logs to judge the pattern fairly, say so plainly and tell them what to log to get a real review next time.",
+      "suggestion and atom_ai_says are kept only for backward compatibility and are never shown to the user — for both, write exactly one short plain sentence restating the single most important takeaway.",
+      "health_label must describe the overall pattern for this window using exactly one of: Looks healthy, Balanced, Heavier, Unhealthy, or Light. Work it out from the numbers, not from a general impression, and make sure it agrees with what you wrote in healthy_or_not_reason — never label a week Balanced or Looks healthy while describing it as carb-heavy, snack-driven, fried, late-night, or short on protein.",
+      "Decide health_label like this, comparing the window totals against the daily target multiplied by the number of days: (a) if calories, carbs, or fat is 20% or more ABOVE the period target, use Heavier, or Unhealthy when two or more are over or the logs are dominated by fried food, sweets, biscuits, chips, or sugary drinks; (b) if protein is 25% or more BELOW the period target, or water is 40% or more BELOW it, the week is NOT Balanced and NOT Looks healthy — use Unhealthy when the shortfall is severe (protein under 60% of target, or water under 40% of it) and Heavier or Light otherwise, whichever the rest of the numbers support; (c) if calories are 25% or more BELOW the period target, use Light; (d) use Balanced only when every macro including protein is within about 20% of its period target and water is at least 60% of target; (e) reserve Looks healthy for a week that is within those ranges AND shows genuinely good choices — regular vegetables, fruit, and lean protein, without a dominant pattern of fried food, sweets, or late-night eating.",
+      "estimated_calories, estimated_protein, estimated_carbs and estimated_fat must describe a typical DAY in this window (the window totals divided by the number of days), not the window total.",
     ].join("\n");
   }
 
@@ -994,6 +1156,324 @@ function parseStructuredInsight(raw: string): StructuredInsight {
   }
 
   return details;
+}
+
+async function handleMealPlanCheck(
+  body: Extract<AtomAiRequest, { type: "meal_plan_check" }>,
+  provider: AiProvider,
+): Promise<MealPlanCheckResponse> {
+  const prompt = buildMealPlanCheckPrompt(body);
+  const rawText = provider.name === "qwen"
+    ? await callQwenChat({
+      provider,
+      developerPrompt: mealPlanCheckDeveloperPrompt,
+      userPrompt: prompt,
+      imageUrl: null,
+      maxTokens: 1800,
+    })
+    : await callOpenAiResponses({
+      provider,
+      input: [
+        {
+          role: "developer",
+          content: [{ type: "input_text", text: mealPlanCheckDeveloperPrompt }],
+        },
+        { role: "user", content: [{ type: "input_text", text: prompt }] },
+      ],
+      maxOutputTokens: 1800,
+    });
+
+  return parseMealPlanCheck(rawText);
+}
+
+const mealPlanCheckDeveloperPrompt = [
+  "You are Atom AI for a health-tracking app called IMHealthee, reviewing a meal plan the user wrote themselves.",
+  "You did not create this plan. Your job is to check it honestly, like a nutritionist reviewing a patient's own plan — respectful of their choices, but straight about what is wrong.",
+  "You are intelligent about multilingual, regional and transliterated dish names (Roman Urdu, Urdu, Arabic, French, mixed text) and can infer likely ingredients, cooking style and calorie profile from common preparations.",
+  "Return only valid JSON with no markdown, no code fences and no extra text.",
+  "Use this exact shape:",
+  '{"score":3.5,"potential_score":4.5,"tag":"Low on protein","review":"...","items":[{"id":"...","calories_kcal":420,"protein_g":22,"carbs_g":45,"fat_g":15}]}',
+  "Score the plan out of 5 using this fixed rubric so the same plan always scores the same. Start at 5.0 and subtract:",
+  "- up to 1.5 for macro coverage: how far a typical day of this plan lands from the user's calorie and protein targets (subtract about 0.5 for each of calories or protein that is 20%+ off, and up to 0.5 more when the gap is severe).",
+  "- up to 1.0 for balance: meals dominated by refined carbs or fried food, or missing vegetables and fruit across the day.",
+  "- up to 1.0 for protein quality and spread: too little protein, or all of it packed into one meal.",
+  "- up to 0.75 for variety: the same dish repeated across most meals or days.",
+  "- up to 0.75 for timing: gaps over 5 hours between meals, no breakfast, or a heavy meal scheduled after about 10pm.",
+  "Round the final score to one decimal, never below 0 and never above 5.",
+  "potential_score is what the plan would realistically score if the user fixed the specific gaps you name in the review. It must be higher than score unless the plan is already 5.0, and must stay within 5.0.",
+  "tag is a short chip label of at most 24 characters naming the single biggest issue, or the strength if the plan is good — for example 'Low on protein', 'Carb heavy', 'Well balanced', 'Needs vegetables', 'Late dinners'.",
+  "items must contain one entry for every planned meal you were given, using the exact id supplied, with whole-number macro estimates for that meal as planned. Never omit a meal and never invent an id.",
+  "review is the full text shown to the user. Write it as a caring, knowledgeable nutritionist talking to someone who has never studied nutrition — plain words, short sentences, honest but encouraging.",
+].join(" ");
+
+function buildMealPlanCheckPrompt(
+  body: Extract<AtomAiRequest, { type: "meal_plan_check" }>,
+): string {
+  const items = (body.items ?? [])
+    .map((item, index) => {
+      const time = normalizeText(item.time);
+      const mealType = normalizeText(item.meal_type) || "meal";
+      const description = normalizeText(item.description) ||
+        "No description given";
+      const days = normalizeText(item.days_label);
+      return `${index + 1}. id=${item.id ?? ""} [${mealType}]${
+        time ? ` at ${time}` : ""
+      }${days ? ` (${days})` : ""}: ${description}`;
+    })
+    .join("\n");
+
+  const targets = body.nutrition_targets;
+  const targetLines = targets
+    ? [
+      `The user's daily targets are ${
+        targets.calories_kcal ?? "unknown"
+      } kcal, ${targets.protein_g ?? "unknown"} g protein, ${
+        targets.carbs_g ?? "unknown"
+      } g carbs and ${targets.fat_g ?? "unknown"} g fat.`,
+    ]
+    : [
+      "No daily nutrition targets were provided, so judge the plan on balance, quality and timing alone and say plainly that targets were not available.",
+    ];
+
+  return [
+    "Check this meal plan that the user wrote themselves.",
+    `Plan title: ${normalizeText(body.title) || "Untitled plan"}`,
+    `You are checking ONLY the meals planned for ${
+      normalizeText(body.day_label) || "this day"
+    }. Every meal listed below is on that day — do not talk about a different day, a "typical" day of the week, or meals that are not listed.`,
+    `Stated purpose: ${normalizeText(body.purpose) || "Not specified"}`,
+    `User notes: ${normalizeText(body.notes) || "None"}`,
+    `Planned meals:\n${items || "No meals were provided."}`,
+    ...targetLines,
+    "First estimate the macros for each planned meal listed above — these go in items. Then add those same per-meal numbers up to get the day's totals.",
+    "Any totals you state in review MUST equal the sum of the per-meal numbers you put in items. Add them up carefully and re-check the arithmetic before writing them — the app shows the user the sum of your item estimates, so a total that disagrees with your own items is a visible contradiction.",
+    "State whether each of calories, protein, carbs and fat is over or under the daily target, using those summed numbers. Do not say a day falls short on a macro whose sum is above target, or vice versa.",
+    "In review, cover all of the following as flowing prose, not a checklist with headers:",
+    "1. What this plan gets right — name the actual meals and why they work, so the user knows what to keep.",
+    "2. What is wrong with it — name the specific meals or gaps, and say clearly which macros a typical day of this plan would exceed or fall short on, with the numbers.",
+    "3. Whether the combinations and sources are sound — protein sources, refined vs whole carbs, fried vs cooked, vegetables and fruit, and whether protein is spread across the day or crammed into one meal.",
+    "4. Concrete fixes: which meal to change and what to change it to, using everyday foods that match the cuisine already in the plan. If a meal should be dropped or swapped outright, say so plainly.",
+    "Every single thing you blame for a problem must get its own fix. If you name an ingredient, cooking method or item as the reason a macro is over (mayonnaise, ghee, frying, oil, sugar, a specific dish), you must later say exactly what to do about that same thing: use less of it, swap it for something specific, bake or grill instead of frying, or drop it. Never name a culprit and then leave it out of the fixes, and never cover for a missing fix with a vague closing line such as 'these changes will trim the fat'. Before you finish, re-read everything you blamed and make sure each one has its own matching instruction.",
+    "5. Why the score is what it is, in plain words tied to the rubric, and exactly what to fix to reach the potential score you gave.",
+    "Never invent meals that are not listed. If the plan is too thin to judge fairly, say so and score conservatively.",
+  ].join("\n");
+}
+
+function parseMealPlanCheck(raw: string): MealPlanCheckResponse {
+  const parsed = JSON.parse(extractJsonObject(raw.trim())) as Record<
+    string,
+    unknown
+  >;
+
+  const clampScore = (value: unknown): number => {
+    const num = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(num)) return 0;
+    return Math.min(5, Math.max(0, Math.round(num * 10) / 10));
+  };
+
+  const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+  const items = rawItems
+    .map((item) => {
+      const record = item as Record<string, unknown>;
+      const num = (value: unknown): number => {
+        const parsedNum = typeof value === "number" ? value : Number(value);
+        return Number.isFinite(parsedNum) ? Math.max(0, Math.round(parsedNum)) : 0;
+      };
+      return {
+        id: stringValue(record.id),
+        calories_kcal: num(record.calories_kcal),
+        protein_g: num(record.protein_g),
+        carbs_g: num(record.carbs_g),
+        fat_g: num(record.fat_g),
+      };
+    })
+    .filter((item) => item.id !== "");
+
+  const review = stringValue(parsed.review);
+  if (!review) {
+    throw new Error("Atom AI returned an incomplete meal plan check.");
+  }
+
+  const score = clampScore(parsed.score);
+  const potential = clampScore(parsed.potential_score);
+
+  return {
+    score,
+    potential_score: potential < score ? score : potential,
+    tag: stringValue(parsed.tag).slice(0, 24),
+    review,
+    items,
+  };
+}
+
+async function handleMealPlanWeekCheck(
+  body: Extract<AtomAiRequest, { type: "meal_plan_week_check" }>,
+  provider: AiProvider,
+): Promise<MealPlanWeekCheckResponse> {
+  const prompt = buildMealPlanWeekCheckPrompt(body);
+  const maxTokens = 9000;
+  const rawText = provider.name === "qwen"
+    ? await callQwenChat({
+      provider,
+      developerPrompt: mealPlanWeekCheckDeveloperPrompt,
+      userPrompt: prompt,
+      imageUrl: null,
+      maxTokens,
+    })
+    : await callOpenAiResponses({
+      provider,
+      input: [
+        {
+          role: "developer",
+          content: [
+            { type: "input_text", text: mealPlanWeekCheckDeveloperPrompt },
+          ],
+        },
+        { role: "user", content: [{ type: "input_text", text: prompt }] },
+      ],
+      maxOutputTokens: maxTokens,
+    });
+
+  return parseMealPlanWeekCheck(rawText);
+}
+
+const mealPlanWeekCheckDeveloperPrompt = [
+  "You are Atom AI for a health-tracking app called IMHealthee, reviewing a whole week of a meal plan the user wrote themselves.",
+  "You did not create this plan. Check it honestly, like a nutritionist reviewing a patient's own plan — respectful of their choices, but straight about what is wrong.",
+  "You are intelligent about multilingual, regional and transliterated dish names (Roman Urdu, Urdu, Arabic, French, mixed text) and can infer likely ingredients, cooking style and calorie profile from common preparations.",
+  "Return only valid JSON with no markdown, no code fences and no extra text.",
+  "Use this exact shape:",
+  '{"score":3.5,"potential_score":4.5,"tag":"Carb heavy","review":"...","days":[{"date_key":"2026-09-05","score":3.2,"potential_score":4.4,"tag":"Low on protein","review":"..."}],"items":[{"id":"...","calories_kcal":420,"protein_g":22,"carbs_g":45,"fat_g":15}]}',
+  "items must contain one entry for every planned meal across the whole week, using the exact id supplied. Never omit a meal and never invent an id. The same id must appear only once.",
+  "days must contain one entry for every day that HAS at least one meal, using its exact date_key. Skip days with no meals entirely — do not return an entry for them and never score an empty day, because a 0 for a day nobody planned is noise, not feedback. Still mention empty days in the week review itself and tell the user what to put there.",
+  "Score every day, and the week overall, out of 5 with this fixed rubric so the same plan always scores the same. Start at 5.0 and subtract:",
+  "- up to 1.5 for macro coverage: how far the day (or a typical day of the week) lands from the calorie and protein targets.",
+  "- up to 1.0 for balance: meals dominated by refined carbs or fried food, or missing vegetables and fruit.",
+  "- up to 1.0 for protein quality and spread: too little protein, or all of it packed into one meal.",
+  "- up to 0.75 for variety: the same dish repeated across most meals or days.",
+  "- up to 0.75 for timing: gaps over 5 hours between meals, no breakfast, or a heavy meal after about 10pm.",
+  "Round every score to one decimal, never below 0 and never above 5. potential_score must be higher than score unless the score is already 5.0.",
+  "Each day review must be as useful as a standalone day review: what that day gets right, what is wrong with the numbers, whether the combinations and sources are sound, exactly which meal to change and what to change it to, and why that day scored what it did. Keep each one to roughly 120-180 words so the whole response fits.",
+  "The week review is the main one and must be fuller: the week's total calories, protein, carbs and fat against the weekly target (the daily target multiplied by the number of days), which macros run over or short and by roughly how much, which specific days are the weak ones and what is wrong with each, repetition and variety across the week, missing food groups, and concrete replacements. Finish with why the week scored what it did and exactly what to fix to reach the potential score.",
+  "Every total you state must equal the sum of the per-meal numbers you put in items for the days concerned. Re-check the arithmetic before writing it — the app shows the user those same sums, so a mismatch is a visible contradiction.",
+  "Every single thing you blame for a problem must get its own fix. If you name an ingredient, cooking method or item as the reason a macro is over (mayonnaise, ghee, frying, oil, sugar, a specific dish), you must later say exactly what to do about that same thing: use less of it, swap it for something specific, bake or grill instead of frying, or drop it. Before you finish, re-read every culprit you named and check that each one appears BY NAME again in your fixes — if any is missing, add its fix.",
+  "tag fields are short chip labels of at most 24 characters naming the single biggest issue, or the strength if it is good.",
+  "Write like a caring, knowledgeable nutritionist talking to someone who has never studied nutrition — plain words, short sentences, honest but encouraging.",
+].join(" ");
+
+function buildMealPlanWeekCheckPrompt(
+  body: Extract<AtomAiRequest, { type: "meal_plan_week_check" }>,
+): string {
+  const days = (body.days ?? [])
+    .map((day) => {
+      const items = (day.items ?? [])
+        .map((item) => {
+          const time = normalizeText(item.time);
+          const mealType = normalizeText(item.meal_type) || "meal";
+          const description = normalizeText(item.description) ||
+            "No description given";
+          return `    - id=${item.id ?? ""} [${mealType}]${
+            time ? ` at ${time}` : ""
+          }: ${description}`;
+        })
+        .join("\n");
+      return `date_key=${day.date_key ?? ""} (${
+        normalizeText(day.day_label) || "day"
+      }):\n${items || "    - No meals planned for this day."}`;
+    })
+    .join("\n\n");
+
+  const targets = body.nutrition_targets;
+  const dayCount = (body.days ?? []).length;
+  const targetLines = targets
+    ? [
+      `The user's DAILY targets are ${
+        targets.calories_kcal ?? "unknown"
+      } kcal, ${targets.protein_g ?? "unknown"} g protein, ${
+        targets.carbs_g ?? "unknown"
+      } g carbs and ${targets.fat_g ?? "unknown"} g fat.`,
+      `For the week totals, compare against those daily targets multiplied by ${dayCount} days.`,
+    ]
+    : [
+      "No daily nutrition targets were provided, so judge the plan on balance, quality, variety and timing alone and say plainly that targets were not available.",
+    ];
+
+  return [
+    "Check this whole week of a meal plan the user wrote themselves.",
+    `Plan title: ${normalizeText(body.title) || "Untitled plan"}`,
+    `Week: ${normalizeText(body.week_label) || "this week"}`,
+    `Stated purpose: ${normalizeText(body.purpose) || "Not specified"}`,
+    `User notes: ${normalizeText(body.notes) || "None"}`,
+    `Planned meals, grouped by day:\n${days || "No days were provided."}`,
+    ...targetLines,
+    "First estimate the macros for every planned meal listed — these go in items. Then use those same numbers to build each day's totals and the week total.",
+    "Give one entry in days for each date_key above, and one overall week review.",
+    "Never invent meals that are not listed. If a day is empty, say so rather than imagining food for it.",
+  ].join("\n");
+}
+
+function parseMealPlanWeekCheck(raw: string): MealPlanWeekCheckResponse {
+  const parsed = JSON.parse(extractJsonObject(raw.trim())) as Record<
+    string,
+    unknown
+  >;
+
+  const clampScore = (value: unknown): number => {
+    const num = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(num)) return 0;
+    return Math.min(5, Math.max(0, Math.round(num * 10) / 10));
+  };
+  const num = (value: unknown): number => {
+    const parsedNum = typeof value === "number" ? value : Number(value);
+    return Number.isFinite(parsedNum) ? Math.max(0, Math.round(parsedNum)) : 0;
+  };
+
+  const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+  const items = rawItems
+    .map((item) => {
+      const record = item as Record<string, unknown>;
+      return {
+        id: stringValue(record.id),
+        calories_kcal: num(record.calories_kcal),
+        protein_g: num(record.protein_g),
+        carbs_g: num(record.carbs_g),
+        fat_g: num(record.fat_g),
+      };
+    })
+    .filter((item) => item.id !== "");
+
+  const rawDays = Array.isArray(parsed.days) ? parsed.days : [];
+  const days = rawDays
+    .map((day) => {
+      const record = day as Record<string, unknown>;
+      const score = clampScore(record.score);
+      const potential = clampScore(record.potential_score);
+      return {
+        date_key: stringValue(record.date_key),
+        score,
+        potential_score: potential < score ? score : potential,
+        tag: stringValue(record.tag).slice(0, 24),
+        review: stringValue(record.review),
+      };
+    })
+    .filter((day) => day.date_key !== "");
+
+  const review = stringValue(parsed.review);
+  if (!review) {
+    throw new Error("Atom AI returned an incomplete week check.");
+  }
+
+  const score = clampScore(parsed.score);
+  const potential = clampScore(parsed.potential_score);
+
+  return {
+    score,
+    potential_score: potential < score ? score : potential,
+    tag: stringValue(parsed.tag).slice(0, 24),
+    review,
+    days,
+    items,
+  };
 }
 
 function parseFoodScan(raw: string): FoodScanResponse {

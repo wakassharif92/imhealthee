@@ -29,7 +29,6 @@ class MealPlanController extends GetxController {
   final isReviewing = false.obs;
   final checkingPlanId = RxnString();
   final deletingPlanId = RxnString();
-  final useAiHelp = false.obs;
   final selectedPurpose = 'Healthy diet'.obs;
   final aiReview = ''.obs;
   final editingPlanId = RxnString();
@@ -420,34 +419,160 @@ class MealPlanController extends GetxController {
     }
   }
 
-  Future<void> reviewWithAi() async {
-    if (draftItems.isEmpty) {
-      Get.snackbar('Meal Plan', 'Add at least one meal before AI review.');
-      return;
-    }
-    isReviewing.value = true;
+  /// Runs the AI check for the meals planned on [date] and stores the result
+  /// against that date, so a check run while viewing yesterday stays on
+  /// yesterday. Per-meal macro estimates are saved on the plan itself since
+  /// a meal's macros do not change with the date it falls on.
+  Future<AnalysisModel> checkPlanForDate(MealPlanModel plan, DateTime date) async {
+    checkingPlanId.value = plan.id;
     try {
-      aiReview.value = await _aiController.reviewMealPlan(
-        purpose: selectedPurpose.value,
-        notes: notesController.text.trim(),
-        items: draftItems,
+      final itemsForDay =
+          plan.items.where((item) => item.appliesOn(date)).toList();
+      if (itemsForDay.isEmpty) {
+        throw Exception('No meals are planned for this day to check.');
+      }
+
+      final result = await _aiController.checkMealPlan(
+        plan,
+        items: itemsForDay,
+        date: date,
       );
-    } catch (error) {
-      Get.snackbar('Meal Plan', '$error');
+
+      final updatedItems = plan.items.map((item) {
+        final estimate = result.itemEstimates[item.id];
+        if (estimate == null) {
+          return item;
+        }
+        return item.copyWithEstimates(
+          caloriesKcal: estimate.caloriesKcal,
+          proteinGrams: estimate.proteinGrams,
+          carbsGrams: estimate.carbsGrams,
+          fatGrams: estimate.fatGrams,
+        );
+      }).toList();
+
+      final checks = Map<String, MealPlanDayCheck>.from(plan.aiChecks);
+      checks[mealPlanDayKey(date)] = MealPlanDayCheck(
+        score: result.score,
+        potentialScore: result.potentialScore,
+        tag: result.tag,
+        review: result.review,
+        checkedAt: DateTime.now(),
+      );
+
+      final updatedPlan = MealPlanModel(
+        id: plan.id,
+        userId: plan.userId,
+        profileId: plan.profileId,
+        title: plan.title,
+        purpose: plan.purpose,
+        source: plan.source,
+        notes: plan.notes,
+        aiReview: plan.aiReview,
+        items: updatedItems,
+        createdAt: plan.createdAt,
+        updatedAt: DateTime.now(),
+        aiScore: result.score,
+        aiPotentialScore: result.potentialScore,
+        aiTag: result.tag,
+        aiChecks: checks,
+      );
+
+      try {
+        final saved = await _repository.savePlan(updatedPlan);
+        final index = plans.indexWhere((item) => item.id == plan.id);
+        if (index != -1) {
+          plans[index] = saved;
+        }
+      } catch (error) {
+        // The check itself succeeded — showing it matters more than
+        // persisting it, so surface the save problem without throwing away
+        // the review the user just paid a credit for.
+        Get.snackbar('Meal Plan', 'Check saved locally only: $error');
+        final index = plans.indexWhere((item) => item.id == plan.id);
+        if (index != -1) {
+          plans[index] = updatedPlan;
+        }
+      }
+
+      return result.analysis;
     } finally {
-      isReviewing.value = false;
+      checkingPlanId.value = null;
     }
   }
 
-  Future<AnalysisModel> checkTodayHealth(MealPlanModel plan) async {
+  /// Checks the whole visible week in one call: fills in every meal's macro
+  /// estimate, stores a review for each day, and stores the week-level review
+  /// under a `week-` key so it sits alongside the per-day ones.
+  Future<AnalysisModel> checkPlanForWeek(MealPlanModel plan) async {
     checkingPlanId.value = plan.id;
     try {
-      final todayLogs =
-          itemLogs.where((log) => log.planId == plan.id).toList();
-      return await _aiController.checkMealPlanToday(
-        plan: plan,
-        todayLogs: todayLogs,
+      final weekDays = currentWeekDays;
+      final result = await _aiController.checkMealPlanWeek(plan, weekDays);
+
+      final updatedItems = plan.items.map((item) {
+        final estimate = result.itemEstimates[item.id];
+        if (estimate == null) {
+          return item;
+        }
+        return item.copyWithEstimates(
+          caloriesKcal: estimate.caloriesKcal,
+          proteinGrams: estimate.proteinGrams,
+          carbsGrams: estimate.carbsGrams,
+          fatGrams: estimate.fatGrams,
+        );
+      }).toList();
+
+      // A day with nothing planned gets no card — scoring an empty day is
+      // noise, and the week review already says what to put there.
+      final plannedKeys = weekDays
+          .where((day) => plan.items.any((item) => item.appliesOn(day)))
+          .map(mealPlanDayKey)
+          .toSet();
+      final checks = Map<String, MealPlanDayCheck>.from(plan.aiChecks)
+        ..addAll(
+          Map.fromEntries(
+            result.dayChecks.entries
+                .where((entry) => plannedKeys.contains(entry.key)),
+          ),
+        );
+      if (weekDays.isNotEmpty) {
+        checks[mealPlanWeekKey(weekDays.first)] = result.weekCheck;
+      }
+
+      final updatedPlan = MealPlanModel(
+        id: plan.id,
+        userId: plan.userId,
+        profileId: plan.profileId,
+        title: plan.title,
+        purpose: plan.purpose,
+        source: plan.source,
+        notes: plan.notes,
+        aiReview: plan.aiReview,
+        items: updatedItems,
+        createdAt: plan.createdAt,
+        updatedAt: DateTime.now(),
+        aiScore: result.weekCheck.score,
+        aiPotentialScore: result.weekCheck.potentialScore,
+        aiTag: result.weekCheck.tag,
+        aiChecks: checks,
       );
+
+      try {
+        final saved = await _repository.savePlan(updatedPlan);
+        final index = plans.indexWhere((item) => item.id == plan.id);
+        if (index != -1) {
+          plans[index] = saved;
+        }
+      } catch (error) {
+        Get.snackbar('Meal Plan', 'Check saved locally only: $error');
+        final index = plans.indexWhere((item) => item.id == plan.id);
+        if (index != -1) {
+          plans[index] = updatedPlan;
+        }
+      }
+
+      return result.analysis;
     } finally {
       checkingPlanId.value = null;
     }
@@ -463,7 +588,6 @@ class MealPlanController extends GetxController {
     titleController.text = plan.title;
     notesController.text = plan.notes;
     selectedPurpose.value = plan.purpose;
-    useAiHelp.value = plan.source == 'ai_assisted';
     aiReview.value = plan.aiReview;
     draftItems.assignAll(plan.items);
   }
@@ -536,7 +660,7 @@ class MealPlanController extends GetxController {
               profileId: ids.profileId,
               title: title,
               purpose: selectedPurpose.value,
-              source: useAiHelp.value ? 'ai_assisted' : 'custom',
+              source: 'custom',
               notes: notesController.text.trim(),
               aiReview: aiReview.value,
               items: draftItems.toList(),
@@ -547,7 +671,7 @@ class MealPlanController extends GetxController {
               profileId: ids.profileId,
               title: title,
               purpose: selectedPurpose.value,
-              source: useAiHelp.value ? 'ai_assisted' : 'custom',
+              source: 'custom',
               notes: notesController.text.trim(),
               aiReview: aiReview.value,
               items: draftItems.toList(),
@@ -584,7 +708,6 @@ class MealPlanController extends GetxController {
     notesController.clear();
     draftItems.clear();
     aiReview.value = '';
-    useAiHelp.value = false;
     selectedPurpose.value = 'Healthy diet';
     _resetMealComposer();
     editingPlanId.value = null;

@@ -41,7 +41,7 @@ class MedicineDoseModel {
       hour: _intFromJson(json['hour'], fallback: 9),
       minute: _intFromJson(json['minute']),
       specificDate:
-          specificDate == null ? null : DateTime.parse('$specificDate'),
+          specificDate == null ? null : DateTime.parse('$specificDate').toLocal().toLocal(),
     );
   }
 
@@ -52,7 +52,7 @@ class MedicineDoseModel {
       'hour': hour,
       'minute': minute,
       if (specificDate != null)
-        'specificDate': specificDate!.toIso8601String(),
+        'specificDate': specificDate!.toUtc().toIso8601String(),
     };
   }
 }
@@ -70,6 +70,7 @@ class MedicineReminderModel {
     required this.createdAt,
     this.imageUrls = const [],
     this.discontinuedAt,
+    this.scheduleType = 'scheduled',
   });
 
   final String id;
@@ -83,6 +84,13 @@ class MedicineReminderModel {
   final DateTime createdAt;
   final List<String> imageUrls;
   final DateTime? discontinuedAt;
+
+  /// 'scheduled' = has dose times and fires reminders (the original
+  /// behaviour). 'as_needed' = taken occasionally and logged after the fact,
+  /// so it has no dose times and never schedules a reminder.
+  final String scheduleType;
+
+  bool get isAsNeeded => scheduleType == 'as_needed';
 
   bool get isDiscontinued => discontinuedAt != null;
 
@@ -142,10 +150,12 @@ class MedicineReminderModel {
       dose: '${json['dose'] ?? ''}',
       doses: doses,
       notes: '${json['notes'] ?? ''}',
-      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}'),
+      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}').toLocal(),
       imageUrls: _stringListFromJson(json['imageUrls'] ?? json['image_urls']),
       discontinuedAt:
-          discontinuedAt == null ? null : DateTime.parse('$discontinuedAt'),
+          discontinuedAt == null ? null : DateTime.parse('$discontinuedAt').toLocal(),
+      scheduleType:
+          '${json['scheduleType'] ?? json['schedule_type'] ?? 'scheduled'}',
     );
   }
 
@@ -158,9 +168,10 @@ class MedicineReminderModel {
       'dose': dose,
       'doses': doses.map((item) => item.toJson()).toList(),
       'notes': notes,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
       'image_urls': imageUrls,
-      'discontinued_at': discontinuedAt?.toIso8601String(),
+      'discontinued_at': discontinuedAt?.toUtc().toIso8601String(),
+      'schedule_type': scheduleType,
     };
   }
 
@@ -178,6 +189,8 @@ class MedicineIntakeLogModel {
     this.takenAt,
     required this.createdAt,
     required this.updatedAt,
+    this.kind = 'scheduled',
+    this.note = '',
   });
 
   final String id;
@@ -191,6 +204,16 @@ class MedicineIntakeLogModel {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// Mirrors the medicine's schedule type, so history can tell an as-needed
+  /// dose apart from a scheduled one without loading the medicine.
+  final String kind;
+
+  /// Why this dose was taken ("fever", "headache"). Only used for as-needed
+  /// doses; always empty for scheduled ones.
+  final String note;
+
+  bool get isAsNeeded => kind == 'as_needed';
+
   bool get isTaken => status == 'taken';
 
   factory MedicineIntakeLogModel.fromJson(Map<String, dynamic> json) {
@@ -203,9 +226,11 @@ class MedicineIntakeLogModel {
       doseId: '${json['doseId'] ?? json['dose_id']}',
       logDate: DateTime.parse('${json['logDate'] ?? json['log_date']}'),
       status: '${json['status'] ?? 'pending'}',
-      takenAt: takenAt == null ? null : DateTime.parse('$takenAt'),
-      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}'),
-      updatedAt: DateTime.parse('${json['updatedAt'] ?? json['updated_at']}'),
+      takenAt: takenAt == null ? null : DateTime.parse('$takenAt').toLocal(),
+      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}').toLocal(),
+      updatedAt: DateTime.parse('${json['updatedAt'] ?? json['updated_at']}').toLocal(),
+      kind: '${json['kind'] ?? 'scheduled'}',
+      note: '${json['note'] ?? ''}',
     );
   }
 
@@ -218,9 +243,11 @@ class MedicineIntakeLogModel {
       'log_date':
           '${logDate.year.toString().padLeft(4, '0')}-${logDate.month.toString().padLeft(2, '0')}-${logDate.day.toString().padLeft(2, '0')}',
       'status': status,
-      'taken_at': takenAt?.toIso8601String(),
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt.toIso8601String(),
+      'taken_at': takenAt?.toUtc().toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+      'kind': kind,
+      'note': note,
     };
   }
 }
@@ -272,7 +299,7 @@ class VitalReadingModel {
       value: '${json['value'] ?? ''}',
       secondValue: '${json['secondValue'] ?? json['second_value'] ?? ''}',
       notes: '${json['notes'] ?? ''}',
-      loggedAt: DateTime.parse('${json['loggedAt'] ?? json['logged_at']}'),
+      loggedAt: DateTime.parse('${json['loggedAt'] ?? json['logged_at']}').toLocal(),
     );
   }
 
@@ -284,7 +311,7 @@ class VitalReadingModel {
       'value': value,
       'second_value': secondValue,
       'notes': notes,
-      'logged_at': loggedAt.toIso8601String(),
+      'logged_at': loggedAt.toUtc().toIso8601String(),
     };
   }
 }
@@ -404,9 +431,9 @@ class VitalReminderModel {
       days: days,
       times: times,
       notes: '${json['notes'] ?? ''}',
-      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}'),
+      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}').toLocal(),
       discontinuedAt:
-          discontinuedAt == null ? null : DateTime.parse('$discontinuedAt'),
+          discontinuedAt == null ? null : DateTime.parse('$discontinuedAt').toLocal(),
     );
   }
 
@@ -418,8 +445,116 @@ class VitalReminderModel {
       'days': days,
       'times': times.map((item) => item.toJson()).toList(),
       'notes': notes,
-      'created_at': createdAt.toIso8601String(),
-      'discontinued_at': discontinuedAt?.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'discontinued_at': discontinuedAt?.toUtc().toIso8601String(),
+    };
+  }
+}
+
+/// A general health reminder: an operation, surgery, test, physio session,
+/// dressing change, follow-up — anything that isn't a medicine dose or a
+/// vital reading. Fires once on [specificDate] when set, otherwise repeats
+/// weekly on [days] at [times], the same way a vital reminder does.
+class HealthReminderModel {
+  const HealthReminderModel({
+    required this.id,
+    required this.userId,
+    required this.profileId,
+    required this.title,
+    required this.category,
+    required this.days,
+    required this.times,
+    required this.notes,
+    required this.createdAt,
+    this.specificDate,
+    this.discontinuedAt,
+  });
+
+  final String id;
+  final String userId;
+  final String profileId;
+  final String title;
+  final String category;
+
+  /// ISO weekdays (1 = Monday ... 7 = Sunday). Empty means every day.
+  /// Ignored when [specificDate] is set.
+  final List<int> days;
+  final List<VitalReminderTimeModel> times;
+  final String notes;
+  final DateTime createdAt;
+
+  /// Set for a one-off event such as a surgery date. Null means it repeats.
+  final DateTime? specificDate;
+  final DateTime? discontinuedAt;
+
+  bool get isDiscontinued => discontinuedAt != null;
+  bool get isOneOff => specificDate != null;
+
+  String get scheduleLabel {
+    if (isOneOff) {
+      final date = specificDate!;
+      return '${date.day}/${date.month}/${date.year}';
+    }
+    final unique = days.toSet();
+    if (unique.isEmpty || unique.length == 7) return 'Every day';
+    if (unique.length == 5 && unique.containsAll(const [1, 2, 3, 4, 5])) {
+      return 'Weekdays';
+    }
+    if (unique.length == 2 && unique.containsAll(const [6, 7])) {
+      return 'Weekends';
+    }
+    const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final sorted = unique.toList()..sort();
+    return sorted.map((day) => names[day - 1]).join(', ');
+  }
+
+  factory HealthReminderModel.fromJson(Map<String, dynamic> json) {
+    final rawDays = json['days'];
+    final rawTimes = json['times'];
+    final specificDate = json['specificDate'] ?? json['specific_date'];
+    final discontinuedAt = json['discontinuedAt'] ?? json['discontinued_at'];
+
+    return HealthReminderModel(
+      id: '${json['id']}',
+      userId: '${json['userId'] ?? json['user_id']}',
+      profileId: '${json['profileId'] ?? json['profile_id']}',
+      title: '${json['title'] ?? ''}',
+      category: '${json['category'] ?? ''}',
+      days: rawDays is List
+          ? rawDays.map((item) => _intFromJson(item)).toList()
+          : const <int>[],
+      times: rawTimes is List
+          ? rawTimes
+              .map(
+                (item) => item is Map<String, dynamic>
+                    ? VitalReminderTimeModel.fromJson(item)
+                    : VitalReminderTimeModel.fromJson(
+                        (item as Map).cast<String, dynamic>(),
+                      ),
+              )
+              .toList()
+          : const <VitalReminderTimeModel>[],
+      notes: '${json['notes'] ?? ''}',
+      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}').toLocal(),
+      specificDate:
+          specificDate == null ? null : DateTime.parse('$specificDate').toLocal().toLocal(),
+      discontinuedAt:
+          discontinuedAt == null ? null : DateTime.parse('$discontinuedAt').toLocal(),
+    );
+  }
+
+  Map<String, dynamic> toSupabaseJson() {
+    return {
+      'user_id': userId,
+      'profile_id': profileId,
+      'title': title,
+      'category': category,
+      'days': days,
+      'times': times.map((item) => item.toJson()).toList(),
+      'notes': notes,
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'specific_date': specificDate?.toUtc().toIso8601String(),
+      'discontinued_at': discontinuedAt?.toUtc().toIso8601String(),
     };
   }
 }
@@ -434,6 +569,7 @@ class DoctorAppointmentModel {
     required this.notes,
     required this.appointmentAt,
     required this.createdAt,
+    this.status = 'pending',
   });
 
   final String id;
@@ -445,6 +581,18 @@ class DoctorAppointmentModel {
   final DateTime appointmentAt;
   final DateTime createdAt;
 
+  /// 'pending', 'attended' or 'skipped'. An appointment happens once, so the
+  /// outcome lives on the appointment itself rather than in a per-day log.
+  final String status;
+
+  bool get isAttended => status == 'attended';
+  bool get isSkipped => status == 'skipped';
+  bool get isPending => !isAttended && !isSkipped;
+
+  /// Whether the appointment time has already passed, which is when the user
+  /// can say what actually happened.
+  bool get hasPassed => appointmentAt.isBefore(DateTime.now());
+
   factory DoctorAppointmentModel.fromJson(Map<String, dynamic> json) {
     return DoctorAppointmentModel(
       id: '${json['id']}',
@@ -454,8 +602,9 @@ class DoctorAppointmentModel {
       reason: '${json['reason'] ?? ''}',
       notes: '${json['notes'] ?? ''}',
       appointmentAt:
-          DateTime.parse('${json['appointmentAt'] ?? json['appointment_at']}'),
-      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}'),
+          DateTime.parse('${json['appointmentAt'] ?? json['appointment_at']}').toLocal(),
+      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}').toLocal(),
+      status: '${json['status'] ?? 'pending'}',
     );
   }
 
@@ -466,8 +615,9 @@ class DoctorAppointmentModel {
       'doctor_name': doctorName,
       'reason': reason,
       'notes': notes,
-      'appointment_at': appointmentAt.toIso8601String(),
-      'created_at': createdAt.toIso8601String(),
+      'appointment_at': appointmentAt.toUtc().toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'status': status,
     };
   }
 }
@@ -501,7 +651,7 @@ class HealthRecordNoteModel {
       type: '${json['type'] ?? ''}',
       title: '${json['title'] ?? ''}',
       body: '${json['body'] ?? ''}',
-      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}'),
+      createdAt: DateTime.parse('${json['createdAt'] ?? json['created_at']}').toLocal(),
       attachmentUrls: _stringListFromJson(
         json['attachmentUrls'] ?? json['attachment_urls'],
       ),
@@ -515,7 +665,7 @@ class HealthRecordNoteModel {
       'type': type,
       'title': title,
       'body': body,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
       'attachment_urls': attachmentUrls,
     };
   }

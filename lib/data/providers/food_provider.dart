@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -11,6 +12,12 @@ class FoodProvider {
 
   final SupabaseClient _client;
 
+  // Guards every network call here from hanging forever — a dropped
+  // connection right after the request lands server-side (nothing throws,
+  // the response just never arrives) would otherwise leave an awaiting
+  // caller's loading state stuck indefinitely.
+  static const _networkTimeout = Duration(seconds: 20);
+
   Future<List<FoodEntryModel>> fetchFoodLogs({
     required String userId,
     required String profileId,
@@ -21,13 +28,16 @@ class FoodProvider {
           .select()
           .eq('user_id', userId)
           .eq('profile_id', profileId)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .timeout(_networkTimeout);
 
       return (response as List<dynamic>)
           .map((item) => FoodEntryModel.fromJson(item as Map<String, dynamic>))
           .toList();
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
+    } on TimeoutException {
+      throw Exception(_timeoutMessage);
     }
   }
 
@@ -37,11 +47,14 @@ class FoodProvider {
           .from(AppConfig.foodLogsTable)
           .insert(entry.toSupabaseJson())
           .select()
-          .single();
+          .single()
+          .timeout(_networkTimeout);
 
       return FoodEntryModel.fromJson(response);
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
+    } on TimeoutException {
+      throw Exception(_timeoutMessage);
     }
   }
 
@@ -85,11 +98,14 @@ class FoodProvider {
           .update(payload)
           .eq('id', entryId)
           .select()
-          .single();
+          .single()
+          .timeout(_networkTimeout);
 
       return FoodEntryModel.fromJson(response);
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
+    } on TimeoutException {
+      throw Exception(_timeoutMessage);
     }
   }
 
@@ -113,11 +129,14 @@ class FoodProvider {
           })
           .eq('id', entryId)
           .select()
-          .single();
+          .single()
+          .timeout(_networkTimeout);
 
       return FoodEntryModel.fromJson(response);
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
+    } on TimeoutException {
+      throw Exception(_timeoutMessage);
     }
   }
 
@@ -134,19 +153,24 @@ class FoodProvider {
 
     try {
       final bytes = await File(localPath).readAsBytes();
-      await _client.storage.from(AppConfig.foodImagesBucket).uploadBinary(
+      await _client.storage
+          .from(AppConfig.foodImagesBucket)
+          .uploadBinary(
             fileName,
             bytes,
             fileOptions: FileOptions(
               upsert: true,
               contentType: _contentTypeFor(extension),
             ),
-          );
+          )
+          .timeout(_networkTimeout);
       return _client.storage
           .from(AppConfig.foodImagesBucket)
           .getPublicUrl(fileName);
     } on StorageException catch (error) {
       throw Exception(_formatStorageError(error));
+    } on TimeoutException {
+      throw Exception(_timeoutMessage);
     }
   }
 
@@ -171,7 +195,8 @@ class FoodProvider {
     try {
       await _client.storage
           .from(AppConfig.foodImagesBucket)
-          .remove([storagePath]);
+          .remove([storagePath])
+          .timeout(_networkTimeout);
     } catch (_) {
       // Cleanup failures should not block the main user flow.
     }
@@ -184,13 +209,16 @@ class FoodProvider {
           .select()
           .eq('user_id', userId)
           .neq('visibility', 'private')
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .timeout(_networkTimeout);
 
       return (response as List<dynamic>)
           .map((item) => FoodEntryModel.fromJson(item as Map<String, dynamic>))
           .toList();
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
+    } on TimeoutException {
+      throw Exception(_timeoutMessage);
     }
   }
 
@@ -200,13 +228,16 @@ class FoodProvider {
           .from(AppConfig.foodLogsTable)
           .select()
           .eq('user_id', userId)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .timeout(_networkTimeout);
 
       return (response as List<dynamic>)
           .map((item) => FoodEntryModel.fromJson(item as Map<String, dynamic>))
           .toList();
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
+    } on TimeoutException {
+      throw Exception(_timeoutMessage);
     }
   }
 
@@ -221,15 +252,21 @@ class FoodProvider {
           .from(AppConfig.foodLogsTable)
           .select()
           .inFilter('user_id', userIds)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .timeout(_networkTimeout);
 
       return (response as List<dynamic>)
           .map((item) => FoodEntryModel.fromJson(item as Map<String, dynamic>))
           .toList();
     } on PostgrestException catch (error) {
       throw Exception(_formatSupabaseError(error));
+    } on TimeoutException {
+      throw Exception(_timeoutMessage);
     }
   }
+
+  String get _timeoutMessage =>
+      'This is taking longer than expected. Check your connection and try again — if it already saved, it will show up once you reload.';
 
   String _formatSupabaseError(PostgrestException error) {
     final message = error.message.toLowerCase();

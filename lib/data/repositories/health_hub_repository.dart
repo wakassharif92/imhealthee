@@ -22,6 +22,10 @@ class HealthHubRepository {
       userId: userId,
       profileId: profileId,
     );
+    final healthReminders = await _provider.fetchHealthReminders(
+      userId: userId,
+      profileId: profileId,
+    );
     final appointments = await _provider.fetchAppointments(
       userId: userId,
       profileId: profileId,
@@ -35,6 +39,7 @@ class HealthHubRepository {
       medicines: medicines,
       vitals: vitals,
       vitalReminders: vitalReminders,
+      healthReminders: healthReminders,
       appointments: appointments,
       notes: notes,
     );
@@ -49,6 +54,7 @@ class HealthHubRepository {
     required List<MedicineDoseModel> doses,
     required String notes,
     List<String> imageUrls = const [],
+    String scheduleType = 'scheduled',
   }) {
     return _provider.addMedicine(
       MedicineReminderModel(
@@ -62,6 +68,51 @@ class HealthHubRepository {
         notes: notes,
         imageUrls: imageUrls,
         createdAt: DateTime.now(),
+        scheduleType: scheduleType,
+      ),
+    );
+  }
+
+  Future<List<MedicineIntakeLogModel>> getAsNeededLogs({
+    required String userId,
+    required String profileId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    return _provider.fetchAsNeededLogs(
+      userId: userId,
+      profileId: profileId,
+      start: start,
+      end: end,
+    );
+  }
+
+  /// Records a dose that was taken outside any schedule. Each log gets its
+  /// own [doseId] so the (medicine, dose, date) unique index never blocks a
+  /// second dose on the same day.
+  Future<MedicineIntakeLogModel> logAsNeededDose({
+    required String userId,
+    required String profileId,
+    required String medicineId,
+    required String doseId,
+    required DateTime takenAt,
+    required String note,
+  }) {
+    final now = DateTime.now();
+    return _provider.upsertIntakeLog(
+      MedicineIntakeLogModel(
+        id: '',
+        userId: userId,
+        profileId: profileId,
+        medicineId: medicineId,
+        doseId: doseId,
+        logDate: DateTime(takenAt.year, takenAt.month, takenAt.day),
+        status: 'taken',
+        takenAt: takenAt,
+        createdAt: now,
+        updatedAt: now,
+        kind: 'as_needed',
+        note: note,
       ),
     );
   }
@@ -131,6 +182,10 @@ class HealthHubRepository {
         updatedAt: now,
       ),
     );
+  }
+
+  Future<void> deleteIntakeLog(String id) {
+    return _provider.deleteIntakeLog(id);
   }
 
   Future<VitalReadingModel> addVital({
@@ -224,10 +279,32 @@ class HealthHubRepository {
     );
   }
 
+  Future<HealthReminderModel> addHealthReminder(HealthReminderModel r) =>
+      _provider.addHealthReminder(r);
+
+  Future<HealthReminderModel> updateHealthReminder(HealthReminderModel r) =>
+      _provider.updateHealthReminder(r);
+
+  Future<HealthReminderModel> setHealthReminderDiscontinued(
+    String id, {
+    required bool discontinued,
+  }) =>
+      _provider.setHealthReminderDiscontinued(id, discontinued: discontinued);
+
+  Future<void> deleteHealthReminder(String id) =>
+      _provider.deleteHealthReminder(id);
+
   Future<DoctorAppointmentModel> updateAppointment(
     DoctorAppointmentModel appointment,
   ) {
     return _provider.updateAppointment(appointment);
+  }
+
+  Future<DoctorAppointmentModel> setAppointmentStatus({
+    required String id,
+    required String status,
+  }) {
+    return _provider.setAppointmentStatus(id: id, status: status);
   }
 
   Future<void> deleteAppointment(String id) {
@@ -283,6 +360,7 @@ class HealthHubBundle {
     required this.medicines,
     required this.vitals,
     required this.vitalReminders,
+    required this.healthReminders,
     required this.appointments,
     required this.notes,
   });
@@ -290,6 +368,7 @@ class HealthHubBundle {
   final List<MedicineReminderModel> medicines;
   final List<VitalReadingModel> vitals;
   final List<VitalReminderModel> vitalReminders;
+  final List<HealthReminderModel> healthReminders;
   final List<DoctorAppointmentModel> appointments;
   final List<HealthRecordNoteModel> notes;
 }

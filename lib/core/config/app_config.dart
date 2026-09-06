@@ -35,6 +35,7 @@ class AppConfig {
   static const healthAppointmentsTable = 'health_appointments';
   static const healthRecordsTable = 'health_records';
   static const healthVitalRemindersTable = 'health_vital_reminders';
+  static const healthRemindersTable = 'health_reminders';
   static const mealPlansTable = 'meal_plans';
   static const mealPlanItemLogsTable = 'meal_plan_item_logs';
   static const routinePlansTable = 'routine_plans';

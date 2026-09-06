@@ -145,9 +145,10 @@ class ProfileView extends GetView<ProfileController> {
                 child: Obx(
                   () => ListTile(
                     leading: const Icon(Icons.picture_as_pdf_outlined),
-                    title: const Text('Share profile as PDF'),
+                    title: const Text('Share health report'),
                     subtitle: const Text(
-                      'Select profiles and date range for logs and steps.',
+                      'A PDF of meals, steps, medicines, vitals, visits and '
+                      'reports for a date range you choose.',
                     ),
                     trailing: controller.isExporting.value
                         ? SizedBox(

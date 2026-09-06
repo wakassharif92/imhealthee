@@ -7,6 +7,8 @@ import '../../../core/widgets/app_loader.dart';
 import '../../../core/widgets/hero_page_title.dart';
 import '../../../data/models/analysis_model.dart';
 import '../../../data/models/meal_plan_model.dart';
+import '../../ai/views/insight_loading_state.dart';
+import '../../food_log/controllers/food_controller.dart';
 import '../controllers/meal_plan_controller.dart';
 
 class MealPlanView extends GetView<MealPlanController> {
@@ -350,48 +352,72 @@ class _SavedMealPlanCard extends StatelessWidget {
               );
             }
             return Column(
-              children: itemsForDay.map((item) {
-                final status = controller.statusForDate(
-                  planId: plan.id,
-                  itemId: item.id,
-                  date: viewDate,
-                );
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _MealPlanItemStatusTile(
-                    plan: plan,
-                    item: item,
-                    status: status,
-                    isFutureDay: controller.isViewingFuture,
-                    onFollowed: () => controller.markFollowedWithFoodLogPrompt(
+              children: [
+                ...itemsForDay.map((item) {
+                  final status = controller.statusForDate(
+                    planId: plan.id,
+                    itemId: item.id,
+                    date: viewDate,
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _MealPlanItemStatusTile(
                       plan: plan,
                       item: item,
-                      date: viewDate,
+                      status: status,
+                      isFutureDay: controller.isViewingFuture,
+                      shareTarget: _MealShareTarget.forDay(itemsForDay.length),
+                      onFollowed: () => controller.markFollowedWithFoodLogPrompt(
+                        plan: plan,
+                        item: item,
+                        date: viewDate,
+                      ),
+                      onSkipped: () => controller.markItemStatus(
+                        plan: plan,
+                        item: item,
+                        status: 'skipped',
+                        date: viewDate,
+                      ),
                     ),
-                    onSkipped: () => controller.markItemStatus(
-                      plan: plan,
-                      item: item,
-                      status: 'skipped',
-                      date: viewDate,
-                    ),
-                  ),
-                );
-              }).toList(),
+                  );
+                }),
+                _PlannedDayNutrition(items: itemsForDay, plan: plan),
+              ],
             );
           }),
-          if (plan.aiReview.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerHighest.withValues(alpha: 0.84),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Text(plan.aiReview),
-            ),
-          ],
-          if (plan.source != 'ai_assisted') ...[
+          Obx(() {
+            // A check belongs to the day it was run for — a plan can have
+            // different meals on different weekdays, so yesterday's review
+            // must not show up under today.
+            if (controller.viewMode.value == 'week') {
+              return const SizedBox.shrink();
+            }
+            final check = plan.checkFor(controller.selectedViewDate.value);
+            if (check == null) {
+              return const SizedBox.shrink();
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 10),
+                _PlanScoreRow(check: check),
+                if (check.review.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color:
+                          colors.surfaceContainerHighest.withValues(alpha: 0.84),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(check.review),
+                  ),
+                ],
+              ],
+            );
+          }),
+          ...[
             const SizedBox(height: 12),
             Row(
               children: [
@@ -399,11 +425,31 @@ class _SavedMealPlanCard extends StatelessWidget {
                   child: Obx(() {
                     final isChecking =
                         controller.checkingPlanId.value == plan.id;
+                    final checkDate = controller.selectedViewDate.value;
+                    final isWeek = controller.viewMode.value == 'week';
+                    // In the week tab one tap reviews every day plus the week
+                    // overall; in the day tab it checks the day being viewed.
+                    final hasMealsForDay = isWeek
+                        ? controller.currentWeekDays.any(
+                            (day) =>
+                                plan.items.any((item) => item.appliesOn(day)),
+                          )
+                        : plan.items.any((item) => item.appliesOn(checkDate));
                     return FilledButton.icon(
-                      onPressed: isChecking
+                      onPressed: isChecking || !hasMealsForDay
                           ? null
-                          : () =>
-                              _openMealPlanCheckSheet(context, controller, plan),
+                          : () => isWeek
+                              ? _openMealPlanWeekCheckSheet(
+                                  context,
+                                  controller,
+                                  plan,
+                                )
+                              : _openMealPlanCheckSheet(
+                                  context,
+                                  controller,
+                                  plan,
+                                  checkDate,
+                                ),
                       icon: isChecking
                           ? const SizedBox(
                               width: 16,
@@ -415,7 +461,11 @@ class _SavedMealPlanCard extends StatelessWidget {
                             )
                           : const Icon(Icons.auto_awesome_rounded),
                       label: Text(
-                        isChecking ? 'Checking...' : "Check today's meals",
+                        isChecking
+                            ? 'Checking...'
+                            : isWeek
+                                ? 'Check whole week with AI'
+                                : 'Check plan with AI',
                       ),
                     );
                   }),
@@ -429,6 +479,32 @@ class _SavedMealPlanCard extends StatelessWidget {
                 ),
               ],
             ),
+            // A week check is charged per planned day, so the cost is shown
+            // before it is spent rather than after.
+            Obx(() {
+              if (controller.viewMode.value != 'week') {
+                return const SizedBox.shrink();
+              }
+              final plannedDays = controller.currentWeekDays
+                  .where(
+                    (day) => plan.items.any((item) => item.appliesOn(day)),
+                  )
+                  .length;
+              if (plannedDays == 0) {
+                return const SizedBox.shrink();
+              }
+              final cost = 2 * plannedDays;
+              return Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Reviews and scores all $plannedDays planned '
+                  '${plannedDays == 1 ? 'day' : 'days'} · costs $cost credits',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                ),
+              );
+            }),
           ],
         ],
       ),
@@ -444,15 +520,52 @@ class _WeekMealPlanView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final today = DateTime(
       DateTime.now().year,
       DateTime.now().month,
       DateTime.now().day,
     );
+    final weekDays = controller.currentWeekDays;
+    final weekCheck =
+        weekDays.isEmpty ? null : plan.aiChecks[mealPlanWeekKey(weekDays.first)];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: controller.currentWeekDays.map((day) {
+      children: [
+        if (weekCheck != null) ...[
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Theme.of(context)
+                  .colorScheme
+                  .surfaceContainerHighest
+                  .withValues(alpha: 0.86),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This week overall',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                _PlanScoreRow(check: weekCheck),
+                const SizedBox(height: 10),
+                _PlannedWeekNutrition(plan: plan, weekDays: weekDays),
+                if (weekCheck.review.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(weekCheck.review),
+                ],
+              ],
+            ),
+          ),
+        ],
+        ...weekDays.map((day) {
         final itemsForDay =
             plan.items.where((item) => item.appliesOn(day)).toList()
               ..sort((a, b) {
@@ -460,102 +573,355 @@ class _WeekMealPlanView extends StatelessWidget {
                 final bMinutes = (b.hour * 60) + b.minute;
                 return aMinutes.compareTo(bMinutes);
               });
-        final isToday = day == today;
         return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _WeekDayExpansion(
+            plan: plan,
+            controller: controller,
+            day: day,
+            items: itemsForDay,
+            isToday: day == today,
+          ),
+        );
+        }),
+      ],
+    );
+  }
+}
+
+/// One day inside the week view. Collapsed it shows the day and a summary;
+/// expanded it shows each meal with its macro estimate, the day's total
+/// against target, and that day's AI check — the same detail the day view
+/// gives, without leaving the week.
+class _WeekDayExpansion extends StatelessWidget {
+  const _WeekDayExpansion({
+    required this.plan,
+    required this.controller,
+    required this.day,
+    required this.items,
+    required this.isToday,
+  });
+
+  final MealPlanModel plan;
+  final MealPlanController controller;
+  final DateTime day;
+  final List<MealPlanItemModel> items;
+  final bool isToday;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final check = plan.checkFor(day);
+    final shareTarget = _MealShareTarget.forDay(items.length);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          title: Row(
             children: [
-              Row(
-                children: [
-                  Text(
-                    AppDateUtils.dayDateLabel(day),
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              Flexible(
+                child: Text(
+                  AppDateUtils.dayDateLabel(day),
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: isToday ? colors.primary : null,
+                      ),
+                ),
+              ),
+              if (isToday) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    'Today',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: colors.primary,
                           fontWeight: FontWeight.w900,
-                          color: isToday ? colors.primary : null,
                         ),
                   ),
-                  if (isToday) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        'Today',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: colors.primary,
-                              fontWeight: FontWeight.w900,
-                            ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 6),
-              if (itemsForDay.isEmpty)
-                Text(
-                  'No meals scheduled.',
+                ),
+              ],
+            ],
+          ),
+          subtitle: Text(
+            items.isEmpty
+                ? 'No meals scheduled'
+                : '${items.length} ${items.length == 1 ? 'meal' : 'meals'}'
+                    '${check?.score != null ? ' · scored ${check!.score!.toStringAsFixed(1)}/5' : ''}',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+          ),
+          children: [
+            if (items.isEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'No meals scheduled for this day.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
-                )
-              else
-                ...itemsForDay.map((item) {
-                  final status = controller.statusForDate(
-                    planId: plan.id,
-                    itemId: item.id,
-                    date: day,
-                  );
-                  final isFutureDay = day.isAfter(today);
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
+                ),
+              )
+            else ...[
+              ...items.map((item) {
+                final status = controller.statusForDate(
+                  planId: plan.id,
+                  itemId: item.id,
+                  date: day,
+                );
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: colors.surface.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${item.time.format(context)} · ${item.mealType} — ${item.description}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            _StatusPill(
+                              status: status,
+                              isFutureDay: day.isAfter(
+                                DateTime(
+                                  DateTime.now().year,
+                                  DateTime.now().month,
+                                  DateTime.now().day,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        _MealMacroStrip(item: item, shareTarget: shareTarget),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+              _PlannedDayNutrition(items: items, plan: plan),
+              const SizedBox(height: 10),
+              Obx(() {
+                final isChecking = controller.checkingPlanId.value == plan.id;
+                return SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: isChecking
+                        ? null
+                        : () => _openMealPlanCheckSheet(
+                              context,
+                              controller,
+                              plan,
+                              day,
+                            ),
+                    icon: isChecking
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.auto_awesome_rounded),
+                    label: Text(
+                      isChecking
+                          ? 'Checking...'
+                          : check == null
+                              ? 'Check this day with AI'
+                              : 'Check this day again',
+                    ),
+                  ),
+                );
+              }),
+              if (check != null) ...[
+                const SizedBox(height: 10),
+                _PlanScoreRow(check: check),
+                if (check.review.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colors.surface.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(check.review),
+                  ),
+                ],
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _openMealPlanWeekCheckSheet(
+  BuildContext context,
+  MealPlanController controller,
+  MealPlanModel plan,
+) {
+  final colors = Theme.of(context).colorScheme;
+  final future = controller.checkPlanForWeek(plan);
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    isDismissible: false,
+    enableDrag: false,
+    backgroundColor: Colors.transparent,
+    builder: (_) {
+      return SafeArea(
+        top: false,
+        child: FractionallySizedBox(
+          heightFactor: 0.82,
+          child: Container(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(32),
+              ),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: FutureBuilder<AnalysisModel>(
+                future: future,
+                builder: (context, snapshot) {
+                  final isLoading =
+                      snapshot.connectionState == ConnectionState.waiting;
+
+                  Widget body;
+                  final error = snapshot.error;
+                  if (isLoading) {
+                    body = const Center(child: InsightLoadingState());
+                  } else if (error != null) {
+                    body = SingleChildScrollView(
+                      child: Text(
+                        '$error',
+                        style: Theme.of(context).textTheme.bodyLarge,
                       ),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceContainerHighest
-                            .withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(12),
+                    );
+                  } else {
+                    // Read the plan back so the sheet shows the score and
+                    // totals that were just written onto it.
+                    final updated = controller.plans
+                            .firstWhereOrNull((item) => item.id == plan.id) ??
+                        plan;
+                    final weekDays = controller.currentWeekDays;
+                    final weekCheck = weekDays.isEmpty
+                        ? null
+                        : updated.aiChecks[mealPlanWeekKey(weekDays.first)];
+
+                    body = SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (weekCheck != null) ...[
+                            _PlanScoreRow(check: weekCheck),
+                            const SizedBox(height: 12),
+                          ],
+                          _PlannedWeekNutrition(
+                            plan: updated,
+                            weekDays: weekDays,
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            snapshot.data?.result ?? '',
+                            style:
+                                Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                      height: 1.45,
+                                    ),
+                          ),
+                        ],
                       ),
-                      child: Row(
+                    );
+                  }
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 42,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: colors.outlineVariant,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Row(
                         children: [
                           Expanded(
                             child: Text(
-                              '${item.time.format(context)} · ${item.mealType} — ${item.description}',
-                              style: Theme.of(context).textTheme.bodySmall,
-                              overflow: TextOverflow.ellipsis,
+                              'Week check',
+                              style: Theme.of(context).textTheme.headlineSmall,
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          _StatusPill(status: status, isFutureDay: isFutureDay),
+                          IconButton(
+                            onPressed:
+                                isLoading ? null : () => Get.back<void>(),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
                         ],
                       ),
-                    ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Every day is scored and filled in below — close this '
+                        'to see each day in the week view.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                      ),
+                      const SizedBox(height: 12),
+                      Expanded(child: body),
+                    ],
                   );
-                }),
-            ],
+                },
+              ),
+            ),
           ),
-        );
-      }).toList(),
-    );
-  }
+        ),
+      );
+    },
+  );
 }
 
 Future<void> _openMealPlanCheckSheet(
   BuildContext context,
   MealPlanController controller,
   MealPlanModel plan,
+  DateTime date,
 ) {
   final colors = Theme.of(context).colorScheme;
-  final future = controller.checkTodayHealth(plan);
+  final future = controller.checkPlanForDate(plan, date);
 
   return showModalBottomSheet<void>(
     context: context,
@@ -587,7 +953,7 @@ Future<void> _openMealPlanCheckSheet(
                   Widget body;
                   final error = snapshot.error;
                   if (isLoading) {
-                    body = const Center(child: AppLoader());
+                    body = const Center(child: InsightLoadingState());
                   } else if (error != null) {
                     body = SingleChildScrollView(
                       child: Text(
@@ -704,7 +1070,9 @@ Future<void> _openMealPlanChecksHistorySheet(
     builder: (_) {
       return SafeArea(
         top: false,
-        child: FractionallySizedBox(
+        child: DefaultTabController(
+          length: 2,
+          child: FractionallySizedBox(
           heightFactor: 0.8,
           child: Container(
             decoration: BoxDecoration(
@@ -744,49 +1112,66 @@ Future<void> _openMealPlanChecksHistorySheet(
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
+                  const TabBar(
+                    tabs: [
+                      Tab(text: 'By day'),
+                      Tab(text: 'All checks'),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   Expanded(
-                    child: FutureBuilder<List<AnalysisModel>>(
-                      future: future,
-                      builder: (context, snapshot) {
-                        if (snapshot.connectionState ==
-                            ConnectionState.waiting) {
-                          return const Center(child: AppLoader());
-                        }
-                        final error = snapshot.error;
-                        if (error != null) {
-                          return SingleChildScrollView(
-                            child: Text(
-                              '$error',
-                              style: Theme.of(context).textTheme.bodyLarge,
-                            ),
-                          );
-                        }
-                        final checks = snapshot.data ?? const <AnalysisModel>[];
-                        if (checks.isEmpty) {
-                          return Center(
-                            child: Text(
-                              "No AI checks yet. Tap \"Check today's meals\" to ask AI.",
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodyLarge,
-                            ),
-                          );
-                        }
-                        return ListView.separated(
-                          physics: const BouncingScrollPhysics(),
-                          itemCount: checks.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 12),
-                          itemBuilder: (context, index) =>
-                              _MealPlanCheckHistoryTile(analysis: checks[index]),
-                        );
-                      },
+                    child: TabBarView(
+                      children: [
+                        _MealPlanChecksByDay(plan: plan),
+                        FutureBuilder<List<AnalysisModel>>(
+                          future: future,
+                          builder: (context, snapshot) {
+                            if (snapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(child: AppLoader());
+                            }
+                            final error = snapshot.error;
+                            if (error != null) {
+                              return SingleChildScrollView(
+                                child: Text(
+                                  '$error',
+                                  style: Theme.of(context).textTheme.bodyLarge,
+                                ),
+                              );
+                            }
+                            final checks =
+                                snapshot.data ?? const <AnalysisModel>[];
+                            if (checks.isEmpty) {
+                              return Center(
+                                child: Text(
+                                  'No AI checks yet. Tap "Check plan with AI" '
+                                  'on a day to ask AI.',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context).textTheme.bodyLarge,
+                                ),
+                              );
+                            }
+                            return ListView.separated(
+                              physics: const BouncingScrollPhysics(),
+                              itemCount: checks.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 12),
+                              itemBuilder: (context, index) =>
+                                  _MealPlanCheckHistoryTile(
+                                analysis: checks[index],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
           ),
+        ),
         ),
       );
     },
@@ -1392,6 +1777,7 @@ class _MealPlanItemStatusTile extends StatelessWidget {
     required this.onFollowed,
     required this.onSkipped,
     this.isFutureDay = false,
+    this.shareTarget,
   });
 
   final MealPlanModel plan;
@@ -1400,6 +1786,11 @@ class _MealPlanItemStatusTile extends StatelessWidget {
   final VoidCallback onFollowed;
   final VoidCallback onSkipped;
   final bool isFutureDay;
+
+  /// This meal's share of the profile's daily target — the day's target
+  /// split evenly across the meals planned for that day. Null when the
+  /// profile has no targets set.
+  final _MealShareTarget? shareTarget;
 
   @override
   Widget build(BuildContext context) {
@@ -1439,6 +1830,8 @@ class _MealPlanItemStatusTile extends StatelessWidget {
                   ),
             ),
           ],
+          const SizedBox(height: 10),
+          _MealMacroStrip(item: item, shareTarget: shareTarget),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -1577,28 +1970,13 @@ class _CreateMealPlanSheet extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 16),
-                Obx(
-                  () => Row(
-                    children: [
-                      Expanded(
-                        child: _ModeCard(
-                          label: 'Custom',
-                          icon: Icons.edit_note_rounded,
-                          selected: !controller.useAiHelp.value,
-                          onTap: () => controller.useAiHelp.value = false,
-                        ),
+                Text(
+                  'Write the plan yourself. Once it is saved, tap "Check plan '
+                  'with AI" on the plan to have it reviewed and scored.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        height: 1.35,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _ModeCard(
-                          label: 'AI help',
-                          icon: Icons.auto_awesome_rounded,
-                          selected: controller.useAiHelp.value,
-                          onTap: () => controller.useAiHelp.value = true,
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
                 const SizedBox(height: 14),
                 TextField(
@@ -1665,11 +2043,6 @@ class _CreateMealPlanSheet extends StatelessWidget {
                     ],
                   );
                 }),
-                Obx(
-                  () => controller.useAiHelp.value
-                      ? _AiReviewBlock(controller: controller)
-                      : const SizedBox.shrink(),
-                ),
                 const SizedBox(height: 16),
                 Obx(
                   () => SizedBox(
@@ -1690,49 +2063,6 @@ class _CreateMealPlanSheet extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ModeCard extends StatelessWidget {
-  const _ModeCard({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: selected ? colors.primary : colors.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              Icon(icon, color: selected ? colors.onPrimary : colors.primary),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  color: selected ? colors.onPrimary : colors.onSurface,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ],
           ),
         ),
       ),
@@ -1970,42 +2300,602 @@ class _DraftMealTile extends StatelessWidget {
   }
 }
 
-class _AiReviewBlock extends StatelessWidget {
-  const _AiReviewBlock({required this.controller});
+/// Score chip row for a checked plan: how it scored out of 5, the tag, and
+/// what it could reach if the gaps in the review are fixed.
+class _PlanScoreRow extends StatelessWidget {
+  const _PlanScoreRow({required this.check});
 
-  final MealPlanController controller;
+  final MealPlanDayCheck check;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Obx(
-      () => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed:
-                  controller.isReviewing.value ? null : controller.reviewWithAi,
-              icon: const Icon(Icons.auto_awesome_rounded),
-              label: Text(
-                controller.isReviewing.value
-                    ? 'Reviewing...'
-                    : 'Review with AI',
+    final score = check.score;
+    if (score == null) {
+      return const SizedBox.shrink();
+    }
+    final potential = check.potentialScore;
+    final color = _scoreColor(score);
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: color.withValues(alpha: 0.3)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.star_rounded, size: 16, color: color),
+              const SizedBox(width: 6),
+              Text(
+                '${score.toStringAsFixed(1)} / 5',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.w800,
+                    ),
               ),
+            ],
+          ),
+        ),
+        if (check.tag.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              check.tag,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
             ),
           ),
-          if (controller.aiReview.value.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerHighest.withValues(alpha: 0.86),
-                borderRadius: BorderRadius.circular(18),
+        if (potential != null && potential > score)
+          Text(
+            'Could reach ${potential.toStringAsFixed(1)}',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+      ],
+    );
+  }
+
+  static Color _scoreColor(double score) {
+    if (score < 2.5) return const Color(0xFFB2442E);
+    if (score < 4) return const Color(0xFFCC7A29);
+    return const Color(0xFF3D5308);
+  }
+}
+
+/// Estimated macros for the meals planned on one date, summed from the
+/// per-meal estimates the AI check stored on the plan. Shows nothing until
+/// the plan has been checked.
+class _PlannedDayNutrition extends StatelessWidget {
+  const _PlannedDayNutrition({required this.items, required this.plan});
+
+  final List<MealPlanItemModel> items;
+  final MealPlanModel plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final estimated = items.where((item) => item.hasEstimates).toList();
+    if (estimated.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    var calories = 0;
+    var protein = 0;
+    var carbs = 0;
+    var fat = 0;
+    for (final item in estimated) {
+      calories += item.estimatedCaloriesKcal ?? 0;
+      protein += item.estimatedProteinGrams ?? 0;
+      carbs += item.estimatedCarbsGrams ?? 0;
+      fat += item.estimatedFatGrams ?? 0;
+    }
+
+    // Same daily targets the food log compares against — derived from the
+    // profile's weight, height, gender and age.
+    final targets = Get.isRegistered<FoodController>()
+        ? Get.find<FoodController>().nutritionTargets.value
+        : null;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.84),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.insights_rounded, size: 18, color: colors.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  targets == null
+                      ? 'Estimated for this day'
+                      : 'Estimated for this day vs your daily target',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                ),
               ),
-              child: Text(controller.aiReview.value),
+            ],
+          ),
+          if (plan.purpose.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Targets are for your profile · plan purpose: ${plan.purpose}',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          _PlannedMacroLine(
+            label: 'Calories',
+            actual: calories,
+            target: targets?.caloriesKcal,
+            unit: 'kcal',
+          ),
+          _PlannedMacroLine(
+            label: 'Protein',
+            actual: protein,
+            target: targets?.proteinGrams,
+            unit: 'g',
+          ),
+          _PlannedMacroLine(
+            label: 'Carbs',
+            actual: carbs,
+            target: targets?.carbsGrams,
+            unit: 'g',
+          ),
+          _PlannedMacroLine(
+            label: 'Fat',
+            actual: fat,
+            target: targets?.fatGrams,
+            unit: 'g',
+          ),
+          if (estimated.length != items.length) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Covers ${estimated.length} of ${items.length} planned meals — '
+              'run the AI check again to estimate the rest.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One planned macro line: what the day's plan adds up to, against the
+/// profile's daily target, with how far off it is.
+class _PlannedMacroLine extends StatelessWidget {
+  const _PlannedMacroLine({
+    required this.label,
+    required this.actual,
+    required this.target,
+    required this.unit,
+  });
+
+  final String label;
+  final int actual;
+  final int? target;
+  final String unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final targetValue = target;
+
+    String trailing = '';
+    Color trailingColor = colors.onSurfaceVariant;
+    if (targetValue != null && targetValue > 0) {
+      final percent = ((actual - targetValue) / targetValue) * 100;
+      final rounded = percent.round();
+      // Always show the real gap. A single wide "on target" band hid things
+      // like 17% over, which reads as fine sitting next to a 28% flag.
+      if (rounded.abs() <= 5) {
+        trailing = 'on target';
+        trailingColor = const Color(0xFF3D5308);
+      } else {
+        trailing = rounded > 0 ? '$rounded% over' : '${rounded.abs()}% under';
+        trailingColor = rounded.abs() >= 20
+            ? const Color(0xFFB2442E)
+            : const Color(0xFFCC7A29);
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              targetValue == null
+                  ? '$label: $actual $unit'
+                  : '$label: $actual / $targetValue $unit',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+          if (trailing.isNotEmpty)
+            Text(
+              trailing,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: trailingColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One meal's share of the profile's daily target — the daily target split
+/// evenly across however many meals are planned for that day. Used so each
+/// meal card can show "0 / share" before the plan has been checked, and the
+/// real estimate once it has.
+class _MealShareTarget {
+  const _MealShareTarget({
+    required this.caloriesKcal,
+    required this.proteinGrams,
+    required this.carbsGrams,
+    required this.fatGrams,
+  });
+
+  final int caloriesKcal;
+  final int proteinGrams;
+  final int carbsGrams;
+  final int fatGrams;
+
+  static _MealShareTarget? forDay(int mealCount) {
+    if (mealCount <= 0 || !Get.isRegistered<FoodController>()) {
+      return null;
+    }
+    final targets = Get.find<FoodController>().nutritionTargets.value;
+    if (targets == null) {
+      return null;
+    }
+    return _MealShareTarget(
+      caloriesKcal: (targets.caloriesKcal / mealCount).round(),
+      proteinGrams: (targets.proteinGrams / mealCount).round(),
+      carbsGrams: (targets.carbsGrams / mealCount).round(),
+      fatGrams: (targets.fatGrams / mealCount).round(),
+    );
+  }
+}
+
+/// The per-meal macro strip shown inside a meal card. Reads 0 against this
+/// meal's share of the daily target until the plan is checked, then shows
+/// the AI's estimate for that meal. Editing a meal clears its estimate, so
+/// it drops back to 0 until the plan is checked again.
+class _MealMacroStrip extends StatelessWidget {
+  const _MealMacroStrip({required this.item, required this.shareTarget});
+
+  final MealPlanItemModel item;
+  final _MealShareTarget? shareTarget;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final hasEstimate = item.hasEstimates;
+    final share = shareTarget;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _MealMacroChip(
+                label: 'Cal',
+                value: item.estimatedCaloriesKcal ?? 0,
+                target: share?.caloriesKcal,
+                unit: '',
+                filled: hasEstimate,
+              ),
+              _MealMacroChip(
+                label: 'Protein',
+                value: item.estimatedProteinGrams ?? 0,
+                target: share?.proteinGrams,
+                unit: 'g',
+                filled: hasEstimate,
+              ),
+              _MealMacroChip(
+                label: 'Carbs',
+                value: item.estimatedCarbsGrams ?? 0,
+                target: share?.carbsGrams,
+                unit: 'g',
+                filled: hasEstimate,
+              ),
+              _MealMacroChip(
+                label: 'Fat',
+                value: item.estimatedFatGrams ?? 0,
+                target: share?.fatGrams,
+                unit: 'g',
+                filled: hasEstimate,
+              ),
+            ],
+          ),
+          if (!hasEstimate) ...[
+            const SizedBox(height: 6),
+            Text(
+              share == null
+                  ? 'Check the plan with AI to estimate this meal.'
+                  : 'Out of this meal\'s share of your daily target. Check the '
+                      'plan with AI to fill these in.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MealMacroChip extends StatelessWidget {
+  const _MealMacroChip({
+    required this.label,
+    required this.value,
+    required this.target,
+    required this.unit,
+    required this.filled,
+  });
+
+  final String label;
+  final int value;
+  final int? target;
+  final String unit;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final color = filled ? colors.primary : colors.onSurfaceVariant;
+    final targetValue = target;
+    final text = targetValue == null
+        ? '$value$unit'
+        : '$value / $targetValue$unit';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: filled ? 0.14 : 0.08),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            text,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w900,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The plan's saved AI checks laid out day by day — each with its score, the
+/// day's planned macros against target, and the full review — so the whole
+/// history reads in date order rather than as one undifferentiated list.
+class _MealPlanChecksByDay extends StatelessWidget {
+  const _MealPlanChecksByDay({required this.plan});
+
+  final MealPlanModel plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final keys = plan.aiChecks.keys.toList()
+      ..sort((a, b) => b.compareTo(a));
+
+    if (keys.isEmpty) {
+      return Center(
+        child: Text(
+          'No day checks yet. Open a day and tap "Check plan with AI" to '
+          'build this history.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+      );
+    }
+
+    return ListView.separated(
+      physics: const BouncingScrollPhysics(),
+      itemCount: keys.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 14),
+      itemBuilder: (context, index) {
+        final key = keys[index];
+        final check = plan.aiChecks[key]!;
+        final date = DateTime.tryParse(key);
+        final items = date == null
+            ? const <MealPlanItemModel>[]
+            : plan.items.where((item) => item.appliesOn(date)).toList();
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest.withValues(alpha: 0.86),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                date == null ? key : AppDateUtils.dayDateLabel(date),
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Checked ${AppDateUtils.shortDate(check.checkedAt)} · '
+                '${AppDateUtils.shortTime(check.checkedAt)}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(height: 10),
+              _PlanScoreRow(check: check),
+              if (items.isNotEmpty) _PlannedDayNutrition(items: items, plan: plan),
+              if (check.review.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(check.review),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The whole week's planned macros against the week's target (the daily
+/// target multiplied by the days in the week), summed from the per-meal
+/// estimates stored on the plan.
+class _PlannedWeekNutrition extends StatelessWidget {
+  const _PlannedWeekNutrition({required this.plan, required this.weekDays});
+
+  final MealPlanModel plan;
+  final List<DateTime> weekDays;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    var calories = 0;
+    var protein = 0;
+    var carbs = 0;
+    var fat = 0;
+    var estimatedMeals = 0;
+    var totalMeals = 0;
+
+    // Counted per day, so a meal planned on several days counts each time.
+    for (final day in weekDays) {
+      for (final item in plan.items.where((item) => item.appliesOn(day))) {
+        totalMeals++;
+        if (!item.hasEstimates) continue;
+        estimatedMeals++;
+        calories += item.estimatedCaloriesKcal ?? 0;
+        protein += item.estimatedProteinGrams ?? 0;
+        carbs += item.estimatedCarbsGrams ?? 0;
+        fat += item.estimatedFatGrams ?? 0;
+      }
+    }
+
+    if (estimatedMeals == 0) {
+      return const SizedBox.shrink();
+    }
+
+    final targets = Get.isRegistered<FoodController>()
+        ? Get.find<FoodController>().nutritionTargets.value
+        : null;
+    final days = weekDays.isEmpty ? 7 : weekDays.length;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.86),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.insights_rounded, size: 18, color: colors.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  targets == null
+                      ? 'Planned for this week'
+                      : 'Planned this week vs your $days-day target',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _PlannedMacroLine(
+            label: 'Calories',
+            actual: calories,
+            target: targets == null ? null : targets.caloriesKcal * days,
+            unit: 'kcal',
+          ),
+          _PlannedMacroLine(
+            label: 'Protein',
+            actual: protein,
+            target: targets == null ? null : targets.proteinGrams * days,
+            unit: 'g',
+          ),
+          _PlannedMacroLine(
+            label: 'Carbs',
+            actual: carbs,
+            target: targets == null ? null : targets.carbsGrams * days,
+            unit: 'g',
+          ),
+          _PlannedMacroLine(
+            label: 'Fat',
+            actual: fat,
+            target: targets == null ? null : targets.fatGrams * days,
+            unit: 'g',
+          ),
+          if (estimatedMeals != totalMeals) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Covers $estimatedMeals of $totalMeals planned meals this week.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
             ),
           ],
         ],

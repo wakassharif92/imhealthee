@@ -35,7 +35,16 @@ import '../../../routes/app_routes.dart';
 import '../views/subscription_view.dart';
 import 'subscription_controller.dart';
 
-enum ReportSection { food, steps, medicines, vitals, mealPlan, routinePlan }
+enum ReportSection {
+  food,
+  steps,
+  medicines,
+  vitals,
+  appointments,
+  records,
+  mealPlan,
+  routinePlan,
+}
 
 extension ReportSectionLabel on ReportSection {
   String get label {
@@ -48,6 +57,10 @@ extension ReportSectionLabel on ReportSection {
         return 'Medicines';
       case ReportSection.vitals:
         return 'Vitals';
+      case ReportSection.appointments:
+        return 'Doctor visits';
+      case ReportSection.records:
+        return 'Reports & notes';
       case ReportSection.mealPlan:
         return 'Meal plan';
       case ReportSection.routinePlan:
@@ -65,6 +78,10 @@ extension ReportSectionLabel on ReportSection {
         return 'Medicine list and daily intake (taken/missed) by day.';
       case ReportSection.vitals:
         return 'Vitals readings (glucose, blood pressure, etc.) by day.';
+      case ReportSection.appointments:
+        return 'Doctor appointments with date, reason and notes.';
+      case ReportSection.records:
+        return 'Saved reports, prescriptions and doctor notes.';
       case ReportSection.mealPlan:
         return 'The meal plan currently set up and its follow-through.';
       case ReportSection.routinePlan:
@@ -610,7 +627,7 @@ class ProfileController extends GetxController {
   Future<void> shareProfilesAsPdf(BuildContext context) async {
     final currentUser = user.value;
     if (currentUser == null) {
-      Get.snackbar('Share profile', 'Profile data is still loading.');
+      Get.snackbar('Health report', 'Profile data is still loading.');
       return;
     }
     final renderObject = context.findRenderObject();
@@ -673,7 +690,7 @@ class ProfileController extends GetxController {
       if (Get.isDialogOpen ?? false) {
         Get.back<void>();
       }
-      Get.snackbar('Share profile', 'Failed to load profile data: $error');
+      Get.snackbar('Health report', 'Failed to load profile data: $error');
       return;
     }
     if (Get.isDialogOpen ?? false) {
@@ -694,6 +711,12 @@ class ProfileController extends GetxController {
       if (data.healthHub.vitals.isNotEmpty) {
         availableSections.add(ReportSection.vitals);
       }
+      if (data.healthHub.appointments.isNotEmpty) {
+        availableSections.add(ReportSection.appointments);
+      }
+      if (data.healthHub.notes.isNotEmpty) {
+        availableSections.add(ReportSection.records);
+      }
       if (data.mealPlans.isNotEmpty) {
         availableSections.add(ReportSection.mealPlan);
       }
@@ -704,7 +727,7 @@ class ProfileController extends GetxController {
 
     if (availableSections.isEmpty) {
       Get.snackbar(
-        'Share profile',
+        'Health report',
         'No data found yet for the selected profile(s).',
       );
       return;
@@ -815,7 +838,7 @@ class ProfileController extends GetxController {
                           onPressed: () {
                             if (selected.isEmpty) {
                               Get.snackbar(
-                                'Share profile',
+                                'Health report',
                                 'Select at least one section.',
                               );
                               return;
@@ -870,7 +893,7 @@ class ProfileController extends GetxController {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Share profiles as PDF',
+                    'Share health report',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 6),
@@ -911,7 +934,7 @@ class ProfileController extends GetxController {
                           onPressed: () {
                             if (selected.isEmpty) {
                               Get.snackbar(
-                                'Share profile',
+                                'Health report',
                                 'Select at least one profile.',
                               );
                               return;
@@ -1032,7 +1055,7 @@ class ProfileController extends GetxController {
                           onPressed: () {
                             if (from.isAfter(to)) {
                               Get.snackbar(
-                                'Share profile',
+                                'Health report',
                                 'From date must be before To date.',
                               );
                               return;
@@ -1067,13 +1090,13 @@ class ProfileController extends GetxController {
 
     final currentUser = user.value;
     if (currentUser == null) {
-      Get.snackbar('Share profile', 'Unable to load user data.');
+      Get.snackbar('Health report', 'Unable to load user data.');
       return;
     }
 
     final userId = _session.userId.value;
     if (userId.isEmpty) {
-      Get.snackbar('Share profile', 'Please log in again and try.');
+      Get.snackbar('Health report', 'Please log in again and try.');
       return;
     }
 
@@ -1123,6 +1146,24 @@ class ProfileController extends GetxController {
               .toList();
         }
 
+        var appointmentsInRange = const <DoctorAppointmentModel>[];
+        if (sections.contains(ReportSection.appointments)) {
+          appointmentsInRange = raw.healthHub.appointments
+              .where(
+                (item) => _isWithinRange(item.appointmentAt, from, to),
+              )
+              .toList()
+            ..sort((a, b) => a.appointmentAt.compareTo(b.appointmentAt));
+        }
+
+        var notesInRange = const <HealthRecordNoteModel>[];
+        if (sections.contains(ReportSection.records)) {
+          notesInRange = raw.healthHub.notes
+              .where((item) => _isWithinRange(item.createdAt, from, to))
+              .toList()
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        }
+
         var mealPlans = const <MealPlanModel>[];
         var mealPlanLogs = const <MealPlanItemLogModel>[];
         if (sections.contains(ReportSection.mealPlan) &&
@@ -1159,6 +1200,8 @@ class ProfileController extends GetxController {
             medicines: medicines,
             vitals: vitalsInRange,
             medicineIntakeLogs: medicineIntakeLogs,
+            appointments: appointmentsInRange,
+            notes: notesInRange,
             mealPlans: mealPlans,
             mealPlanLogs: mealPlanLogs,
             routinePlans: routinePlans,
@@ -1181,7 +1224,7 @@ class ProfileController extends GetxController {
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path)],
-          subject: 'ImHealthee profile report',
+          subject: 'ImHealthee health report',
           text:
               'Health report for ${AppDateUtils.shortDate(from)} to ${AppDateUtils.shortDate(to)}',
           sharePositionOrigin: shareOrigin,
@@ -1189,14 +1232,14 @@ class ProfileController extends GetxController {
       );
 
       Get.snackbar(
-        'Share profile',
+        'Health report',
         'PDF exported successfully to ${file.path}',
       );
     } catch (error) {
       if (Get.isDialogOpen ?? false) {
         Get.back<void>();
       }
-      Get.snackbar('Share profile', 'Failed to export PDF: $error');
+      Get.snackbar('Health report', 'Failed to export PDF: $error');
     } finally {
       isExporting.value = false;
     }
@@ -1733,7 +1776,10 @@ class ProfileController extends GetxController {
               );
             }
 
-            if (bundle.vitals.isNotEmpty || bundle.medicineIntakeLogs.isNotEmpty) {
+            if (bundle.vitals.isNotEmpty ||
+                bundle.medicineIntakeLogs.isNotEmpty ||
+                bundle.appointments.isNotEmpty ||
+                bundle.notes.isNotEmpty) {
               widgets.addAll([
                 pw.SizedBox(height: 12),
                 pw.Text(
@@ -1782,6 +1828,73 @@ class ProfileController extends GetxController {
                 ]);
               }
 
+              if (bundle.appointments.isNotEmpty) {
+                widgets.addAll([
+                  pw.Text(
+                    'Doctor visits',
+                    style: pw.TextStyle(
+                      fontWeight: pw.FontWeight.bold,
+                      fontSize: 10,
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.TableHelper.fromTextArray(
+                    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                    cellStyle: const pw.TextStyle(fontSize: 9),
+                    headerDecoration: const pw.BoxDecoration(
+                      color: PdfColors.grey200,
+                    ),
+                    headers: const ['Date', 'Doctor', 'Reason', 'Notes'],
+                    data: bundle.appointments
+                        .map(
+                          (item) => [
+                            _formatDateTime(item.appointmentAt),
+                            item.doctorName,
+                            item.reason.trim().isEmpty ? '-' : item.reason,
+                            item.notes.trim().isEmpty ? '-' : item.notes,
+                          ],
+                        )
+                        .toList(),
+                  ),
+                  pw.SizedBox(height: 10),
+                ]);
+              }
+
+              if (bundle.notes.isNotEmpty) {
+                widgets.addAll([
+                  pw.Text(
+                    'Reports & notes',
+                    style: pw.TextStyle(
+                      fontWeight: pw.FontWeight.bold,
+                      fontSize: 10,
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.TableHelper.fromTextArray(
+                    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                    cellStyle: const pw.TextStyle(fontSize: 9),
+                    headerDecoration: const pw.BoxDecoration(
+                      color: PdfColors.grey200,
+                    ),
+                    headers: const ['Date', 'Type', 'Title', 'Details', 'Files'],
+                    data: bundle.notes
+                        .map(
+                          (item) => [
+                            _formatDateTime(item.createdAt),
+                            item.type,
+                            item.title.trim().isEmpty ? '-' : item.title,
+                            item.body.trim().isEmpty ? '-' : item.body,
+                            item.attachmentUrls.isEmpty
+                                ? '-'
+                                : '${item.attachmentUrls.length} attached',
+                          ],
+                        )
+                        .toList(),
+                  ),
+                  pw.SizedBox(height: 10),
+                ]);
+              }
+
               if (bundle.medicineIntakeLogs.isNotEmpty) {
                 final medicinesById = {
                   for (final medicine in bundle.medicines)
@@ -1804,7 +1917,13 @@ class ProfileController extends GetxController {
                     headerDecoration: const pw.BoxDecoration(
                       color: PdfColors.grey200,
                     ),
-                    headers: const ['Date', 'Medicine', 'Dose', 'Status'],
+                    headers: const [
+                      'Date',
+                      'Medicine',
+                      'Dose',
+                      'Status',
+                      'Reason / note',
+                    ],
                     data: sortedLogs.map((log) {
                       final medicine = medicinesById[log.medicineId];
                       MedicineDoseModel? dose;
@@ -1816,11 +1935,15 @@ class ProfileController extends GetxController {
                           }
                         }
                       }
+                      // An as-needed dose has no scheduled slot to name, and
+                      // its note is the part a doctor actually reads — why it
+                      // was needed, not whether a schedule was followed.
                       return [
                         AppDateUtils.shortDate(log.logDate),
                         medicine?.name ?? 'Medicine',
-                        dose?.label ?? '-',
-                        log.status,
+                        log.isAsNeeded ? 'As needed' : (dose?.label ?? '-'),
+                        log.isAsNeeded ? 'taken' : log.status,
+                        log.note.isEmpty ? '-' : log.note,
                       ];
                     }).toList(),
                   ),
@@ -2412,6 +2535,8 @@ class _ProfileExportBundle {
     this.medicines = const [],
     this.vitals = const [],
     this.medicineIntakeLogs = const [],
+    this.appointments = const [],
+    this.notes = const [],
     this.mealPlans = const [],
     this.mealPlanLogs = const [],
     this.routinePlans = const [],
@@ -2424,6 +2549,8 @@ class _ProfileExportBundle {
   final List<MedicineReminderModel> medicines;
   final List<VitalReadingModel> vitals;
   final List<MedicineIntakeLogModel> medicineIntakeLogs;
+  final List<DoctorAppointmentModel> appointments;
+  final List<HealthRecordNoteModel> notes;
   final List<MealPlanModel> mealPlans;
   final List<MealPlanItemLogModel> mealPlanLogs;
   final List<RoutinePlanModel> routinePlans;

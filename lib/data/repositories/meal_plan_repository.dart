@@ -53,6 +53,11 @@ class MealPlanRepository {
     required List<MealPlanItemModel> items,
     required DateTime createdAt,
   }) {
+    // Deliberately rebuilt without aiScore/aiTag/aiChecks: a saved edit means
+    // the meals are no longer the ones that were scored, so the previous
+    // checks are cleared rather than left showing against changed meals.
+    // Per-meal macro estimates ride along inside `items`, so untouched meals
+    // keep theirs while an edited meal comes back with none.
     return _provider.updateMealPlan(
       MealPlanModel(
         id: id,
@@ -68,6 +73,13 @@ class MealPlanRepository {
         updatedAt: DateTime.now(),
       ),
     );
+  }
+
+  /// Persists an already-built plan as-is. Used after an AI check, which
+  /// writes the score, tag and per-meal macro estimates back onto the plan
+  /// in one go rather than through the field-by-field update path.
+  Future<MealPlanModel> savePlan(MealPlanModel plan) {
+    return _provider.updateMealPlan(plan);
   }
 
   Future<void> deleteMealPlan(String id) {

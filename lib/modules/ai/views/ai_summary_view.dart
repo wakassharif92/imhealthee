@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/constants/app_constants.dart';
 import '../../../core/constants/macro_education.dart';
 import '../../../core/utils/date_utils.dart';
+import '../../../core/widgets/meal_timing_section.dart';
 import '../../../data/models/analysis_model.dart';
 import '../../food_log/controllers/food_controller.dart';
 import '../../food_log/views/macro_breakdown_sheet.dart';
@@ -18,6 +20,10 @@ class AISummaryView extends StatelessWidget {
 
     final details = analysis.details;
     final isDailySummary = analysis.sourceType == 'daily_summary';
+    final isDietReview = analysis.sourceType == AppConstants.analysisDietReview;
+    // Both of these carry the entire insight in one narrative field, so
+    // they get the same prominent, already-expanded treatment.
+    final isNarrativeInsight = isDailySummary || isDietReview;
     final healthLabel = details?.healthLabel.trim() ?? '';
     final badgeColor = _healthBadgeColor(healthLabel);
 
@@ -120,14 +126,48 @@ class AISummaryView extends StatelessWidget {
                       ),
               ),
             ],
-            const SizedBox(height: 14),
-            Text(
-              analysis.result,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    height: 1.45,
-                  ),
-            ),
-            if (details != null) ...[
+            // For a daily summary the whole insight now lives in
+            // healthyOrNotReason, and analysis.result is only a one-line
+            // echo of it — showing both would just read as a duplicate.
+            if (!isNarrativeInsight) ...[
+              const SizedBox(height: 14),
+              Text(
+                analysis.result,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      height: 1.45,
+                    ),
+              ),
+            ],
+            if (details != null && isNarrativeInsight) ...[
+              // Kept expanded and in the same order as the Day Insights
+              // sheet: a saved insight has to stand on its own here, since
+              // this is the screen someone shows their doctor.
+              const SizedBox(height: 14),
+              _DetailBlock(
+                icon: Icons.favorite_border_rounded,
+                title: isDietReview ? 'Diet review' : 'Whole Day Insight',
+                value: details.healthyOrNotReason.trim().isEmpty
+                    ? 'No day review available yet.'
+                    : details.healthyOrNotReason,
+              ),
+              if (isDailySummary)
+                _DailyTimingForDate(relatedDate: analysis.relatedDate),
+              if (details.nutritionTargets != null &&
+                  details.nutritionActuals != null)
+                _NutritionBreakdown(
+                  targets: details.nutritionTargets!,
+                  actuals: details.nutritionActuals!,
+                  // A diet review's actuals span the whole window, so a
+                  // per-day drill-down would not match these numbers.
+                  relatedDate: isDietReview ? null : analysis.relatedDate,
+                  title: isDietReview
+                      ? 'Totals for this period vs period target'
+                      : 'Required vs actual',
+                  targetMultiplier:
+                      isDietReview ? _dayCountFor(details.nutritionActuals) : 1,
+                ),
+            ],
+            if (details != null && !isNarrativeInsight) ...[
               const SizedBox(height: 12),
               Theme(
                 data: Theme.of(context).copyWith(
@@ -146,30 +186,28 @@ class AISummaryView extends StatelessWidget {
                   children: [
                     _DetailBlock(
                       icon: Icons.favorite_border_rounded,
-                      title: isDailySummary
-                          ? 'Whole day review'
-                          : 'Healthy or not',
+                      title: 'Healthy or not',
                       value: details.healthyOrNotReason,
                     ),
-                    if (!isDailySummary && details.estimatedCalories.isNotEmpty)
+                    if (details.estimatedCalories.isNotEmpty)
                       _DetailBlock(
                         icon: Icons.local_fire_department_outlined,
                         title: 'Estimated calories',
                         value: details.estimatedCalories,
                       ),
-                    if (!isDailySummary && details.estimatedProtein.isNotEmpty)
+                    if (details.estimatedProtein.isNotEmpty)
                       _DetailBlock(
                         icon: Icons.fitness_center_rounded,
                         title: 'Estimated protein',
                         value: details.estimatedProtein,
                       ),
-                    if (!isDailySummary && details.estimatedCarbs.isNotEmpty)
+                    if (details.estimatedCarbs.isNotEmpty)
                       _DetailBlock(
                         icon: Icons.grain_rounded,
                         title: 'Estimated carbs',
                         value: details.estimatedCarbs,
                       ),
-                    if (!isDailySummary && details.estimatedFat.isNotEmpty)
+                    if (details.estimatedFat.isNotEmpty)
                       _DetailBlock(
                         icon: Icons.opacity_rounded,
                         title: 'Estimated fat',
@@ -200,6 +238,43 @@ class AISummaryView extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Rebuilds the meal-timing read-out for a saved daily insight from the
+/// logs of that day, so history shows the same timing picture the Day
+/// Insights sheet did. Renders nothing when those logs are not loaded (an
+/// older day, or a profile whose logs are not in memory).
+class _DailyTimingForDate extends StatelessWidget {
+  const _DailyTimingForDate({required this.relatedDate});
+
+  final DateTime? relatedDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final date = relatedDate;
+    if (date == null || !Get.isRegistered<FoodController>()) {
+      return const SizedBox.shrink();
+    }
+
+    final entries = Get.find<FoodController>()
+        .foodList
+        .where(
+          (entry) =>
+              entry.createdAt.year == date.year &&
+              entry.createdAt.month == date.month &&
+              entry.createdAt.day == date.day,
+        )
+        .toList();
+
+    if (entries.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: MealTimingSection(entries: entries),
     );
   }
 }
@@ -292,6 +367,17 @@ class _HealthBadge extends StatelessWidget {
   }
 }
 
+/// How many days a diet review covered, carried alongside its actuals.
+/// Falls back to 1 so an older insight saved before this existed still
+/// renders sensibly rather than showing a wrong target.
+int _dayCountFor(Map<String, dynamic>? actuals) {
+  final raw = actuals?['day_count'];
+  if (raw is num && raw >= 1) {
+    return raw.round();
+  }
+  return 1;
+}
+
 Color _healthBadgeColor(String healthLabel) {
   final label = healthLabel.toLowerCase();
   if (label.contains('unhealthy') ||
@@ -310,11 +396,18 @@ class _NutritionBreakdown extends StatelessWidget {
     required this.targets,
     required this.actuals,
     this.relatedDate,
+    this.title = 'Required vs actual',
+    this.targetMultiplier = 1,
   });
 
   final Map<String, dynamic> targets;
   final Map<String, dynamic> actuals;
   final DateTime? relatedDate;
+  final String title;
+
+  /// Scales the target side so a multi-day total is compared against the
+  /// target for that many days, not against a single day's target.
+  final int targetMultiplier;
 
   @override
   Widget build(BuildContext context) {
@@ -341,7 +434,7 @@ class _NutritionBreakdown extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Required vs actual',
+                  title,
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                         color: colors.primary,
                         fontWeight: FontWeight.w800,
@@ -408,7 +501,8 @@ class _NutritionBreakdown extends StatelessWidget {
   }
 
   String _line(String label, String unit, String key) {
-    return '$label: ${_number(actuals[key])} / ${_number(targets[key])} $unit';
+    final target = _number(targets[key]) * targetMultiplier;
+    return '$label: ${_number(actuals[key])} / $target $unit';
   }
 
   static int _number(dynamic value) {

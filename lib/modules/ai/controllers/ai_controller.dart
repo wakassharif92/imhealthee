@@ -22,6 +22,9 @@ class AIController extends GetxController {
   final isLoadingMore = false.obs;
   final hasMore = true.obs;
   final actionInProgress = ''.obs;
+  /// Narrates what a Daily Insight call is currently doing, shown by the
+  /// loading sheet so a slow AI response doesn't read as a frozen app.
+  final insightStatus = ''.obs;
   int _offset = 0;
   Worker? _profileWorker;
 
@@ -130,6 +133,7 @@ class AIController extends GetxController {
 
   Future<AnalysisModel> saveDailyInsight(DateTime date) async {
     _requireAiConsent();
+    insightStatus.value = 'Checking your plan...';
     final canUse = await _subscriptionService.canUseAi(
       cost: AiCreditCost.standard,
       featureName: 'Daily insight',
@@ -157,6 +161,7 @@ class AIController extends GetxController {
         .where((entry) => _isSameDay(entry.createdAt, date))
         .toList();
     if (dayEntries.isNotEmpty) {
+      insightStatus.value = 'Calculating meal macros...';
       // Not charged separately — the daily insight's own standard-cost
       // charge below already covers this bundled prerequisite step.
       await Get.find<FoodController>().calculateMissingNutrition(
@@ -165,6 +170,8 @@ class AIController extends GetxController {
       );
     }
 
+    insightStatus.value =
+        'Analyzing your day — a full review can take up to a minute...';
     final outcome = await _repository.createDailyInsight(
       userId: _session.userId.value,
       profileId: _requireProfileId(),
@@ -174,6 +181,7 @@ class AIController extends GetxController {
     if (!outcome.usedFallback) {
       await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
     }
+    insightStatus.value = 'Saving your insight...';
     _insertAnalysis(outcome.analysis);
     return outcome.analysis;
   }
@@ -184,6 +192,7 @@ class AIController extends GetxController {
       return await saveDailyInsight(DateTime.now());
     } finally {
       actionInProgress.value = '';
+      insightStatus.value = '';
     }
   }
 
@@ -195,6 +204,7 @@ class AIController extends GetxController {
       );
     } finally {
       actionInProgress.value = '';
+      insightStatus.value = '';
     }
   }
 
@@ -204,6 +214,7 @@ class AIController extends GetxController {
       return await saveDailyInsight(date);
     } finally {
       actionInProgress.value = '';
+      insightStatus.value = '';
     }
   }
 
@@ -231,6 +242,58 @@ class AIController extends GetxController {
     } finally {
       actionInProgress.value = '';
     }
+  }
+
+  /// Reviews the last [dayCount] days as a whole and builds on the previous
+  /// reviews, so the guidance carries forward instead of repeating itself.
+  Future<AnalysisModel> runDietReview({int dayCount = 7}) async {
+    _requireAiConsent();
+    actionInProgress.value = AppConstants.analysisDietReview;
+    insightStatus.value = 'Checking your plan...';
+    try {
+      final canUse = await _subscriptionService.canUseAi(
+        cost: AiCreditCost.standard,
+        featureName: 'Diet review',
+      );
+      if (!canUse) {
+        throw Exception('AI insight is not available right now.');
+      }
+
+      insightStatus.value = 'Gathering your last $dayCount days of logs...';
+      // The repository does the fetch, the AI call and the save in one go,
+      // so this is the last point the status can be updated before the
+      // long generation starts.
+      Future.delayed(const Duration(milliseconds: 700), () {
+        if (actionInProgress.value == AppConstants.analysisDietReview) {
+          insightStatus.value =
+              'Comparing with your previous reviews and writing your diet '
+              'review — this can take up to a minute...';
+        }
+      });
+      final outcome = await _repository.createDietReview(
+        userId: _session.userId.value,
+        profileId: _requireProfileId(),
+        dayCount: dayCount,
+      );
+      if (!outcome.usedFallback) {
+        await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
+      }
+      insightStatus.value = 'Saving your review...';
+      _insertAnalysis(outcome.analysis);
+      return outcome.analysis;
+    } finally {
+      actionInProgress.value = '';
+      insightStatus.value = '';
+    }
+  }
+
+  Future<String?> unavailableReasonForDietReview({int dayCount = 7}) async {
+    final availability = await _repository.checkDietReviewData(
+      userId: _session.userId.value,
+      profileId: _requireProfileId(),
+      dayCount: dayCount,
+    );
+    return availability.hasData ? null : availability.message;
   }
 
   Future<String?> unavailableReasonForDailyInsight({
@@ -298,6 +361,80 @@ class AIController extends GetxController {
     await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
     _insertAnalysis(analysis);
     return analysis;
+  }
+
+  /// Checks a plan the user wrote themselves — scores it, tags it, and
+  /// estimates macros for every planned meal in a single call.
+  Future<MealPlanCheckResult> checkMealPlan(
+    MealPlanModel plan, {
+    List<MealPlanItemModel>? items,
+    DateTime? date,
+  }) async {
+    _requireAiConsent();
+    insightStatus.value = 'Checking your plan...';
+    final canUse = await _subscriptionService.canUseAi(
+      cost: AiCreditCost.standard,
+      featureName: 'Meal Plan check',
+    );
+    if (!canUse) {
+      throw Exception('AI check is not available right now.');
+    }
+    try {
+      insightStatus.value =
+          'Estimating each meal and scoring your plan — this can take up to '
+          'a minute...';
+      final result = await _repository.createMealPlanCheck(
+        userId: _session.userId.value,
+        profileId: _requireProfileId(),
+        plan: plan,
+        items: items,
+        date: date,
+      );
+      await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
+      _insertAnalysis(result.analysis);
+      return result;
+    } finally {
+      insightStatus.value = '';
+    }
+  }
+
+  /// One call that reviews every day of the week plus the week overall.
+  Future<MealPlanWeekCheckResult> checkMealPlanWeek(
+    MealPlanModel plan,
+    List<DateTime> weekDays,
+  ) async {
+    _requireAiConsent();
+    insightStatus.value = 'Checking your plan...';
+    // A week check does the work of one day check per planned day — it
+    // reviews and scores each of them — so it is charged that way rather
+    // than as a single check. Days with nothing planned are not charged.
+    final plannedDays = weekDays
+        .where((day) => plan.items.any((item) => item.appliesOn(day)))
+        .length;
+    final cost = AiCreditCost.standard * (plannedDays < 1 ? 1 : plannedDays);
+    final canUse = await _subscriptionService.canUseAi(
+      cost: cost,
+      featureName: 'Meal Plan week check',
+    );
+    if (!canUse) {
+      throw Exception('AI check is not available right now.');
+    }
+    try {
+      insightStatus.value =
+          'Estimating every meal and scoring all ${weekDays.length} days — '
+          'this takes a couple of minutes...';
+      final result = await _repository.createMealPlanWeekCheck(
+        userId: _session.userId.value,
+        profileId: _requireProfileId(),
+        plan: plan,
+        weekDays: weekDays,
+      );
+      await _subscriptionService.consumeAi(cost: cost);
+      _insertAnalysis(result.analysis);
+      return result;
+    } finally {
+      insightStatus.value = '';
+    }
   }
 
   Future<List<AnalysisModel>> getMealPlanChecks(MealPlanModel plan) {

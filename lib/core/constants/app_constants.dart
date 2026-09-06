@@ -13,6 +13,7 @@ class AppConstants {
   static const analysisMonthly = 'monthly';
   static const analysisYearly = 'yearly';
   static const analysisMealPlanCheck = 'meal_plan_check';
+  static const analysisDietReview = 'diet_review';
 }
 
 /// Weighted AI credit costs, shared by every feature that consumes the

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:get/get.dart';
@@ -22,6 +23,9 @@ class NotificationService extends GetxService {
     mealPlanRemindersEnabled.value =
         _prefs.getBool(_mealPlanEnabledKey) ?? true;
     vitalRemindersEnabled.value = _prefs.getBool(_vitalEnabledKey) ?? true;
+    healthRemindersEnabled.value = _prefs.getBool(_healthEnabledKey) ?? true;
+    appointmentRemindersEnabled.value =
+        _prefs.getBool(_appointmentEnabledKey) ?? true;
   }
 
   final SharedPreferences _prefs;
@@ -36,12 +40,24 @@ class NotificationService extends GetxService {
   static const _routineChannelId = 'routine_reminders_v2';
   static const _mealPlanChannelId = 'meal_plan_reminders_v2';
   static const _vitalChannelId = 'vital_reminders_v2';
+  static const _healthChannelId = 'health_reminders_v2';
+  static const _appointmentChannelId = 'appointment_reminders_v1';
 
   static const _medicineEnabledKey = 'notif_medicine_enabled_v1';
   static const _routineEnabledKey = 'notif_routine_enabled_v1';
   static const _routineNudgeEnabledKey = 'notif_routine_nudge_enabled_v1';
   static const _mealPlanEnabledKey = 'notif_meal_plan_enabled_v1';
   static const _vitalEnabledKey = 'notif_vital_enabled_v1';
+  static const _healthEnabledKey = 'notif_health_enabled_v1';
+  static const _appointmentEnabledKey = 'notif_appointment_enabled_v1';
+  static const _permissionAskedKey = 'notif_permission_asked_v1';
+
+  /// Opens the OS's per-app notification settings screen. Needed because
+  /// Android only ever shows its own permission prompt a limited number of
+  /// times — once the user has denied it, [requestPermission] returns false
+  /// without showing anything, and app settings is the only way back.
+  static const _settingsChannel =
+      MethodChannel('com.imhealthee.app/notification_settings');
 
   /// Master, per-module switches. Each controller checks the relevant one
   /// before scheduling; the Notification Settings screen calls the matching
@@ -52,6 +68,8 @@ class NotificationService extends GetxService {
   final routineMissedNudgeEnabled = true.obs;
   final mealPlanRemindersEnabled = true.obs;
   final vitalRemindersEnabled = true.obs;
+  final healthRemindersEnabled = true.obs;
+  final appointmentRemindersEnabled = true.obs;
 
   Future<void> setMedicineRemindersEnabled(bool value) async {
     medicineRemindersEnabled.value = value;
@@ -76,6 +94,16 @@ class NotificationService extends GetxService {
   Future<void> setVitalRemindersEnabled(bool value) async {
     vitalRemindersEnabled.value = value;
     await _prefs.setBool(_vitalEnabledKey, value);
+  }
+
+  Future<void> setHealthRemindersEnabled(bool value) async {
+    healthRemindersEnabled.value = value;
+    await _prefs.setBool(_healthEnabledKey, value);
+  }
+
+  Future<void> setAppointmentRemindersEnabled(bool value) async {
+    appointmentRemindersEnabled.value = value;
+    await _prefs.setBool(_appointmentEnabledKey, value);
   }
 
   Future<NotificationService> init() async {
@@ -149,9 +177,68 @@ class NotificationService extends GetxService {
         audioAttributesUsage: alarmAudioAttributes,
       ),
     );
+    await androidPlugin?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        _healthChannelId,
+        'Health reminders',
+        description:
+            'Reminders for an operation, test, therapy session or other '
+            'health event.',
+        importance: Importance.max,
+        sound: alarmSound,
+        audioAttributesUsage: alarmAudioAttributes,
+      ),
+    );
+
+    await androidPlugin?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        _appointmentChannelId,
+        'Appointment reminders',
+        description:
+            'Countdown reminders before a doctor appointment or visit.',
+        importance: Importance.max,
+        sound: alarmSound,
+        audioAttributesUsage: alarmAudioAttributes,
+      ),
+    );
 
     _initialized = true;
     return this;
+  }
+
+  /// Whether the OS currently lets this app post notifications, checked
+  /// without prompting. Used to decide if the post-login primer is worth
+  /// showing at all.
+  Future<bool> areNotificationsEnabled() async {
+    if (Platform.isAndroid) {
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      return await androidPlugin?.areNotificationsEnabled() ?? false;
+    }
+    // iOS has no silent "are they on?" check in this plugin, so treat it as
+    // unknown and let the primer decide from [hasAskedPermission] instead.
+    return false;
+  }
+
+  /// True once the post-login primer has run, so it is only ever shown once
+  /// per install rather than on every launch.
+  bool get hasAskedPermission => _prefs.getBool(_permissionAskedKey) ?? false;
+
+  Future<void> markPermissionAsked() =>
+      _prefs.setBool(_permissionAskedKey, true);
+
+  /// Opens this app's notification settings page. The only recovery path
+  /// once Android has stopped showing its own permission prompt.
+  Future<void> openNotificationSettings() async {
+    try {
+      await _settingsChannel.invokeMethod<void>('open');
+    } on PlatformException {
+      // Nothing else to fall back to — the caller has already told the user
+      // what to look for in Settings.
+    } on MissingPluginException {
+      // Older build without the native handler; same as above.
+    }
   }
 
   /// Must be called from a user gesture (e.g. toggling a reminder switch on),
@@ -276,6 +363,11 @@ class NotificationService extends GetxService {
       NotificationReminderType.routine => (_routineChannelId, 'Routine reminders'),
       NotificationReminderType.mealPlan => (_mealPlanChannelId, 'Meal plan reminders'),
       NotificationReminderType.vital => (_vitalChannelId, 'Vital reminders'),
+      NotificationReminderType.health => (_healthChannelId, 'Health reminders'),
+      NotificationReminderType.appointment => (
+          _appointmentChannelId,
+          'Appointment reminders'
+        ),
     };
     return NotificationDetails(
       android: AndroidNotificationDetails(
@@ -323,4 +415,11 @@ class NotificationService extends GetxService {
   static int idFor(String key) => key.hashCode & 0x7FFFFFFF;
 }
 
-enum NotificationReminderType { medicine, routine, mealPlan, vital }
+enum NotificationReminderType {
+  medicine,
+  routine,
+  mealPlan,
+  vital,
+  health,
+  appointment,
+}

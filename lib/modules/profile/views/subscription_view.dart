@@ -1048,7 +1048,12 @@ class CreditUsageTable extends StatelessWidget {
           ),
           CreditUsageRow(
             icon: Icons.fact_check_outlined,
-            label: "Check today's meals",
+            label: 'Meal plan day check',
+            credits: 2,
+          ),
+          CreditUsageRow(
+            icon: Icons.date_range_rounded,
+            label: 'Meal plan week check (per planned day)',
             credits: 2,
           ),
           CreditUsageRow(

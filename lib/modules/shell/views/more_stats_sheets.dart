@@ -10,6 +10,7 @@ import '../../../data/models/meal_plan_model.dart';
 import '../../../data/models/nutrition_targets_model.dart';
 import '../../../data/models/nutrition_totals_model.dart';
 import '../../../data/models/routine_plan_model.dart';
+import '../../../data/repositories/ai_repository.dart';
 import '../../../data/repositories/book_reading_repository.dart';
 import '../../../data/repositories/health_hub_repository.dart';
 import '../../../data/repositories/meal_plan_repository.dart';
@@ -187,6 +188,8 @@ class NutritionStatsSheet extends StatelessWidget {
                 );
               }),
             const SizedBox(height: 18),
+            _MealQualityStatsSection(range: range),
+            const SizedBox(height: 18),
             _MealPlanStatsSection(range: range),
             const SizedBox(height: 18),
             _MedicineStatsSection(range: range),
@@ -325,6 +328,8 @@ class _StatsSheetShellState extends State<_StatsSheetShell> {
         return _StatsRange(today.subtract(const Duration(days: 6)), today);
       case _RangePreset.month:
         return _StatsRange(today.subtract(const Duration(days: 29)), today);
+      case _RangePreset.year:
+        return _StatsRange(today.subtract(const Duration(days: 364)), today);
       case _RangePreset.custom:
         final custom = _customRange;
         if (custom == null) {
@@ -369,6 +374,11 @@ class _RangeFilterBar extends StatelessWidget {
             label: '30 days',
             selected: selected == _RangePreset.month,
             onTap: () => onSelected(_RangePreset.month),
+          ),
+          _FilterChipButton(
+            label: '1 year',
+            selected: selected == _RangePreset.year,
+            onTap: () => onSelected(_RangePreset.year),
           ),
           _FilterChipButton(
             label: 'Custom',
@@ -1076,7 +1086,7 @@ class _EmptyStatsMessage extends StatelessWidget {
   }
 }
 
-enum _RangePreset { today, week, month, custom }
+enum _RangePreset { today, week, month, year, custom }
 
 class _StatsRange {
   const _StatsRange(this.start, this.end);
@@ -2014,4 +2024,265 @@ List<DateTime> _activeDaysForRoutine(RoutinePlanModel plan, _StatsRange range) {
 String _routinePlanLogKey(String planId, String itemId, DateTime date) {
   final day = DateTime(date.year, date.month, date.day);
   return '$planId|$itemId|${day.toIso8601String()}';
+}
+
+/// How often the day's meals came out healthy, balanced, heavier, etc.
+/// across the selected range, taken from the health label on each saved
+/// Day Insight — one label per day.
+class _MealQualityStatsSection extends StatefulWidget {
+  const _MealQualityStatsSection({required this.range});
+
+  final _StatsRange range;
+
+  @override
+  State<_MealQualityStatsSection> createState() =>
+      _MealQualityStatsSectionState();
+}
+
+class _MealQualityStatsSectionState extends State<_MealQualityStatsSection> {
+  late Future<Map<DateTime, String>> _labelsFuture;
+  final _repository = Get.find<AIRepository>();
+  final _session = Get.find<SessionService>();
+
+  @override
+  void initState() {
+    super.initState();
+    _labelsFuture = _loadLabels();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MealQualityStatsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_isSameDay(oldWidget.range.start, widget.range.start) ||
+        !_isSameDay(oldWidget.range.end, widget.range.end)) {
+      _labelsFuture = _loadLabels();
+    }
+  }
+
+  Future<Map<DateTime, String>> _loadLabels() async {
+    final userId = _session.userId.value;
+    final profileId = _session.activeProfileId.value;
+    if (userId.isEmpty ||
+        profileId == null ||
+        profileId.isEmpty ||
+        !UuidUtils.isUuid(userId) ||
+        !UuidUtils.isUuid(profileId)) {
+      return const <DateTime, String>{};
+    }
+    return _repository.fetchDailyHealthLabels(
+      userId: userId,
+      profileId: profileId,
+      start: widget.range.start,
+      end: widget.range.end,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Map<DateTime, String>>(
+      future: _labelsFuture,
+      builder: (context, snapshot) {
+        final labels = snapshot.data ?? const <DateTime, String>{};
+        final buckets = _bucketLabels(labels);
+        final total = buckets.values.fold<int>(0, (sum, value) => sum + value);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Meal quality by day',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'How each day was rated in your Day Insights.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 10),
+            if (snapshot.connectionState == ConnectionState.waiting)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 18),
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              )
+            else if (total == 0)
+              const _EmptyStatsMessage(
+                message:
+                    'No Day Insights saved in this date range yet. Open a day and tap Day Insights to start building this chart.',
+              )
+            else
+              _MealQualityChart(buckets: buckets, total: total),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Fixed display order so the chart reads best-to-worst consistently.
+const _mealQualityBuckets = <String>[
+  'Looks healthy',
+  'Balanced',
+  'Light',
+  'Heavier',
+  'Unhealthy',
+];
+
+Map<String, int> _bucketLabels(Map<DateTime, String> labels) {
+  final counts = <String, int>{for (final key in _mealQualityBuckets) key: 0};
+  for (final raw in labels.values) {
+    counts[_normalizeQualityLabel(raw)] =
+        (counts[_normalizeQualityLabel(raw)] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/// The AI writes free-form labels ("Heavier meal", "Looks healthy"), so
+/// they are folded into the fixed buckets the chart shows.
+String _normalizeQualityLabel(String raw) {
+  final label = raw.toLowerCase();
+  if (label.contains('unhealthy')) {
+    return 'Unhealthy';
+  }
+  if (label.contains('heavier') || label.contains('heavy')) {
+    return 'Heavier';
+  }
+  if (label.contains('light')) {
+    return 'Light';
+  }
+  if (label.contains('balanced') || label.contains('mixed')) {
+    return 'Balanced';
+  }
+  return 'Looks healthy';
+}
+
+Color _mealQualityColor(String bucket) {
+  switch (bucket) {
+    case 'Unhealthy':
+      return const Color(0xFFB2442E);
+    case 'Heavier':
+      return const Color(0xFFCC7A29);
+    case 'Light':
+      return const Color(0xFF7C9BB5);
+    case 'Balanced':
+      return const Color(0xFF8F9D72);
+    default:
+      return const Color(0xFF3D5308);
+  }
+}
+
+class _MealQualityChart extends StatelessWidget {
+  const _MealQualityChart({required this.buckets, required this.total});
+
+  final Map<String, int> buckets;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final maxCount = buckets.values.fold<int>(
+      0,
+      (max, value) => value > max ? value : max,
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$total ${total == 1 ? 'day' : 'days'} rated',
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w800,
+                ),
+          ),
+          const SizedBox(height: 12),
+          for (final bucket in _mealQualityBuckets)
+            _MealQualityBar(
+              label: bucket,
+              count: buckets[bucket] ?? 0,
+              maxCount: maxCount,
+              total: total,
+              color: _mealQualityColor(bucket),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MealQualityBar extends StatelessWidget {
+  const _MealQualityBar({
+    required this.label,
+    required this.count,
+    required this.maxCount,
+    required this.total,
+    required this.color,
+  });
+
+  final String label;
+  final int count;
+  final int maxCount;
+  final int total;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final fraction = maxCount == 0 ? 0.0 : count / maxCount;
+    final percent = total == 0 ? 0 : ((count / total) * 100).round();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+              Text(
+                '$count ${count == 1 ? 'day' : 'days'} · $percent%',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: fraction,
+              minHeight: 10,
+              backgroundColor: colors.surface.withValues(alpha: 0.85),
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

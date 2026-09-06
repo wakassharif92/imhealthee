@@ -23,9 +23,12 @@ class HealthHubController extends GetxController {
   final medicines = <MedicineReminderModel>[].obs;
   final vitals = <VitalReadingModel>[].obs;
   final vitalReminders = <VitalReminderModel>[].obs;
+  final healthReminders = <HealthReminderModel>[].obs;
   final appointments = <DoctorAppointmentModel>[].obs;
   final notes = <HealthRecordNoteModel>[].obs;
   final medicineIntakeLogs = <MedicineIntakeLogModel>[].obs;
+  final asNeededLogs = <MedicineIntakeLogModel>[].obs;
+  final isLoggingAsNeeded = false.obs;
   final isLoading = false.obs;
   final isSaving = false.obs;
   final isLoadingHistory = false.obs;
@@ -34,6 +37,7 @@ class HealthHubController extends GetxController {
   final editingMedicineId = RxnString();
   final editingVitalId = RxnString();
   final editingAppointmentId = RxnString();
+  final markingAppointmentId = RxnString();
   final editingNoteId = RxnString();
   final editingVitalReminderId = RxnString();
   MedicineReminderModel? _editingMedicineOriginal;
@@ -62,6 +66,27 @@ class HealthHubController extends GetxController {
   final manualVitalLoggedAt = Rxn<DateTime>();
 
   final selectedVitalReminderType = 'Blood pressure'.obs;
+
+  final healthReminderTitleController = TextEditingController();
+  final healthReminderNotesController = TextEditingController();
+  final selectedHealthReminderCategory = 'Operation / Surgery'.obs;
+  final isHealthReminderOneOff = true.obs;
+  final healthReminderDate = Rxn<DateTime>();
+  final draftHealthReminderDays = <int>{}.obs;
+  final draftHealthReminderTimes = <VitalReminderTimeModel>[].obs;
+  final editingHealthReminderId = RxnString();
+  final togglingHealthReminderId = RxnString();
+  int _healthReminderTimeSequence = 0;
+
+  List<String> get healthReminderCategories => const [
+        'Operation / Surgery',
+        'Medical test',
+        'Physiotherapy',
+        'Dressing / Wound care',
+        'Follow-up',
+        'Vaccination',
+        'Other',
+      ];
   final vitalReminderNotesController = TextEditingController();
   final draftVitalReminderDays = <int>{}.obs;
   final draftVitalReminderTimes = <VitalReminderTimeModel>[].obs;
@@ -113,6 +138,51 @@ class HealthHubController extends GetxController {
         'Other',
       ];
 
+  /// Medicines that run on a schedule — these drive the daily checklist and
+  /// the reminders. As-needed medicines are deliberately excluded: they have
+  /// no dose times, so a checklist row for them would never be tickable and a
+  /// reminder would fire for a medicine taken only occasionally.
+  List<MedicineReminderModel> get scheduledMedicines =>
+      medicines.where((item) => !item.isAsNeeded).toList();
+
+  List<MedicineReminderModel> get asNeededMedicines =>
+      medicines.where((item) => item.isAsNeeded).toList();
+
+  /// Offered as chips on the log sheet. Free text is still allowed — these
+  /// exist so the common reasons stay spelled consistently enough to count.
+  List<String> get asNeededReasons => const [
+        'Fever',
+        'Pain',
+        'Headache',
+        'Allergy',
+        'Infection',
+        'Nausea',
+        'Other',
+      ];
+
+  /// Names already logged before, for the log sheet's autocomplete. Keeping
+  /// users picking an existing name is what makes "how often" countable —
+  /// free typing would scatter the same medicine across several spellings.
+  List<String> get asNeededMedicineNames {
+    final names = asNeededMedicines.map((item) => item.name).toSet().toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return names;
+  }
+
+  int asNeededCountFor(String medicineId, {int days = 30}) {
+    final cutoff = DateTime.now().subtract(Duration(days: days));
+    return asNeededLogs
+        .where(
+          (log) =>
+              log.medicineId == medicineId &&
+              (log.takenAt ?? log.createdAt).isAfter(cutoff),
+        )
+        .length;
+  }
+
+  List<MedicineIntakeLogModel> asNeededLogsFor(String medicineId) =>
+      asNeededLogs.where((log) => log.medicineId == medicineId).toList();
+
   List<String> get doseLabels => const [
         'Morning',
         'Afternoon',
@@ -129,6 +199,23 @@ class HealthHubController extends GetxController {
       (_) => loadHealthHub(),
     );
     loadHealthHub();
+  }
+
+  /// Requests notification permission and only then schedules. The result
+  /// used to be discarded, so a denied permission meant reminders silently
+  /// never fired with nothing shown to the user.
+  Future<void> _scheduleAfterPermission(Future<void> Function() schedule) async {
+    final granted = await _notifications.requestPermission();
+    if (!granted) {
+      Get.snackbar(
+        'Reminders off',
+        'Notifications are blocked for ImHealthee, so this reminder cannot '
+        'alert you. Turn notifications on in your phone settings.',
+        duration: const Duration(seconds: 6),
+      );
+      return;
+    }
+    await schedule();
   }
 
   Future<void> loadHealthHub() async {
@@ -148,16 +235,118 @@ class HealthHubController extends GetxController {
       medicines.assignAll(bundle.medicines);
       vitals.assignAll(bundle.vitals);
       vitalReminders.assignAll(bundle.vitalReminders);
+      healthReminders.assignAll(bundle.healthReminders);
       appointments.assignAll(bundle.appointments);
       notes.assignAll(bundle.notes);
       await _loadRecentIntakeLogs(ids);
+      await _loadAsNeededLogs(ids);
       unawaited(reconcileMedicineReminders());
       unawaited(reconcileVitalReminders());
+      unawaited(reconcileHealthReminders());
+      unawaited(reconcileAppointmentReminders());
     } catch (error) {
       _clearLists();
       Get.snackbar('Health Hub', '$error');
     } finally {
       isLoading.value = false;
+    }
+  }
+
+  /// Loaded over a long window (not the 7 days scheduled logs use) because
+  /// the point of these is frequency — "11 times this month" needs the month.
+  Future<void> _loadAsNeededLogs(_ActiveHealthIds ids) async {
+    final now = DateTime.now();
+    try {
+      final logs = await _repository.getAsNeededLogs(
+        userId: ids.userId,
+        profileId: ids.profileId,
+        start: now.subtract(const Duration(days: 365)),
+        end: now,
+      );
+      asNeededLogs.assignAll(logs);
+    } catch (_) {
+      asNeededLogs.clear();
+    }
+  }
+
+  /// Records a dose taken outside any schedule. Reuses an existing as-needed
+  /// medicine when the name matches so repeat doses of the same thing stay
+  /// countable, and only creates a new record the first time a name is used.
+  Future<void> logAsNeededDose({
+    required String name,
+    required String form,
+    required String dose,
+    required String note,
+    required DateTime takenAt,
+  }) async {
+    final ids = _activeIds();
+    if (ids == null) return;
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty) {
+      Get.snackbar('Health Hub', 'Enter the medicine name.');
+      return;
+    }
+
+    isLoggingAsNeeded.value = true;
+    try {
+      var medicine = asNeededMedicines.firstWhereOrNull(
+        (item) =>
+            item.name.trim().toLowerCase() == trimmedName.toLowerCase(),
+      );
+      if (medicine == null) {
+        medicine = await _repository.addMedicine(
+          userId: ids.userId,
+          profileId: ids.profileId,
+          name: trimmedName,
+          form: form,
+          dose: dose.trim(),
+          doses: const [],
+          notes: '',
+          scheduleType: 'as_needed',
+        );
+        medicines.add(medicine);
+      }
+
+      final log = await _repository.logAsNeededDose(
+        userId: ids.userId,
+        profileId: ids.profileId,
+        medicineId: medicine.id,
+        doseId: UuidUtils.v4(),
+        takenAt: takenAt,
+        note: note.trim(),
+      );
+      asNeededLogs.insert(0, log);
+      Get.back<void>();
+    } catch (error) {
+      Get.snackbar('Health Hub', '$error');
+    } finally {
+      isLoggingAsNeeded.value = false;
+    }
+  }
+
+  Future<void> confirmDeleteAsNeededLog(MedicineIntakeLogModel log) async {
+    final confirmed = await Get.dialog<bool>(
+      AlertDialog(
+        title: const Text('Delete this entry?'),
+        content: const Text('This logged dose will be permanently deleted.'),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back<bool>(result: false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Get.back<bool>(result: true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _repository.deleteIntakeLog(log.id);
+      asNeededLogs.removeWhere((item) => item.id == log.id);
+    } catch (error) {
+      Get.snackbar('Health Hub', '$error');
     }
   }
 
@@ -564,9 +753,7 @@ class HealthHubController extends GetxController {
       }
       clearMedicineDraft();
       Get.back<void>();
-      unawaited(_notifications.requestPermission().then((_) {
-        return _scheduleMedicineReminders(saved);
-      }));
+      unawaited(_scheduleAfterPermission(() => _scheduleMedicineReminders(saved)));
     } catch (error) {
       Get.snackbar('Health Hub', '$error');
     } finally {
@@ -661,9 +848,9 @@ class HealthHubController extends GetxController {
         medicines[index] = updated;
       }
       Get.snackbar('Health Hub', '${medicine.name} was resumed.');
-      unawaited(_notifications.requestPermission().then((_) {
-        return _scheduleMedicineReminders(updated);
-      }));
+      unawaited(
+        _scheduleAfterPermission(() => _scheduleMedicineReminders(updated)),
+      );
     } catch (error) {
       Get.snackbar('Health Hub', '$error');
     } finally {
@@ -942,9 +1129,7 @@ class HealthHubController extends GetxController {
       }
       clearVitalReminderDraft();
       Get.back<void>();
-      unawaited(_notifications.requestPermission().then((_) {
-        return _scheduleVitalReminder(saved);
-      }));
+      unawaited(_scheduleAfterPermission(() => _scheduleVitalReminder(saved)));
     } catch (error) {
       Get.snackbar('Health Hub', '$error');
     } finally {
@@ -1041,9 +1226,9 @@ class HealthHubController extends GetxController {
         vitalReminders[index] = updated;
       }
       Get.snackbar('Health Hub', '${reminder.type} reminder resumed.');
-      unawaited(_notifications.requestPermission().then((_) {
-        return _scheduleVitalReminder(updated);
-      }));
+      unawaited(
+        _scheduleAfterPermission(() => _scheduleVitalReminder(updated)),
+      );
     } catch (error) {
       Get.snackbar('Health Hub', '$error');
     } finally {
@@ -1120,6 +1305,325 @@ class HealthHubController extends GetxController {
     selectedAppointmentAt.value = appointment.appointmentAt;
   }
 
+  void clearHealthReminderDraft() {
+    healthReminderTitleController.clear();
+    healthReminderNotesController.clear();
+    selectedHealthReminderCategory.value = 'Operation / Surgery';
+    isHealthReminderOneOff.value = true;
+    healthReminderDate.value = null;
+    draftHealthReminderDays.clear();
+    draftHealthReminderTimes.clear();
+    editingHealthReminderId.value = null;
+  }
+
+  void startEditHealthReminder(HealthReminderModel reminder) {
+    editingHealthReminderId.value = reminder.id;
+    healthReminderTitleController.text = reminder.title;
+    healthReminderNotesController.text = reminder.notes;
+    selectedHealthReminderCategory.value = reminder.category;
+    isHealthReminderOneOff.value = reminder.isOneOff;
+    healthReminderDate.value = reminder.specificDate;
+    draftHealthReminderDays
+      ..clear()
+      ..addAll(reminder.days);
+    draftHealthReminderTimes.assignAll(reminder.times);
+  }
+
+  void toggleDraftHealthReminderDay(int weekday) {
+    if (draftHealthReminderDays.contains(weekday)) {
+      draftHealthReminderDays.remove(weekday);
+    } else {
+      draftHealthReminderDays.add(weekday);
+    }
+  }
+
+  Future<void> addDraftHealthReminderTime(BuildContext context) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.now(),
+    );
+    if (picked == null) return;
+    draftHealthReminderTimes.add(
+      VitalReminderTimeModel(
+        id: 'health-time-${_healthReminderTimeSequence++}',
+        label: healthReminderTitleController.text.trim().isEmpty
+            ? selectedHealthReminderCategory.value
+            : healthReminderTitleController.text.trim(),
+        hour: picked.hour,
+        minute: picked.minute,
+      ),
+    );
+  }
+
+  void removeDraftHealthReminderTime(String id) {
+    draftHealthReminderTimes.removeWhere((item) => item.id == id);
+  }
+
+  Future<void> pickHealthReminderDate(BuildContext context) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: healthReminderDate.value ?? now.add(const Duration(days: 1)),
+      firstDate: now.subtract(const Duration(days: 365)),
+      lastDate: DateTime(now.year + 5),
+    );
+    if (picked == null) return;
+    healthReminderDate.value = _dateOnly(picked);
+  }
+
+  Future<void> saveHealthReminder() async {
+    final ids = _activeIds();
+    if (ids == null) return;
+    final title = healthReminderTitleController.text.trim();
+    if (title.isEmpty) {
+      Get.snackbar('Health Hub', 'Give this reminder a title.');
+      return;
+    }
+    if (draftHealthReminderTimes.isEmpty) {
+      Get.snackbar('Health Hub', 'Add at least one reminder time.');
+      return;
+    }
+    if (isHealthReminderOneOff.value && healthReminderDate.value == null) {
+      Get.snackbar('Health Hub', 'Pick the date for this event.');
+      return;
+    }
+    if (!isHealthReminderOneOff.value && draftHealthReminderDays.isEmpty) {
+      Get.snackbar('Health Hub', 'Choose at least one day.');
+      return;
+    }
+
+    isSaving.value = true;
+    try {
+      final editingId = editingHealthReminderId.value;
+      final original = editingId == null
+          ? null
+          : healthReminders.firstWhereOrNull((item) => item.id == editingId);
+
+      final reminder = HealthReminderModel(
+        id: editingId ?? '',
+        userId: ids.userId,
+        profileId: ids.profileId,
+        title: title,
+        category: selectedHealthReminderCategory.value,
+        days: isHealthReminderOneOff.value
+            ? const <int>[]
+            : (draftHealthReminderDays.toList()..sort()),
+        times: draftHealthReminderTimes.toList(),
+        notes: healthReminderNotesController.text.trim(),
+        createdAt: original?.createdAt ?? DateTime.now(),
+        specificDate:
+            isHealthReminderOneOff.value ? healthReminderDate.value : null,
+        discontinuedAt: original?.discontinuedAt,
+      );
+
+      final saved = editingId == null
+          ? await _repository.addHealthReminder(reminder)
+          : await _repository.updateHealthReminder(reminder);
+
+      if (editingId == null) {
+        healthReminders.insert(0, saved);
+      } else {
+        final index =
+            healthReminders.indexWhere((item) => item.id == saved.id);
+        if (index != -1) healthReminders[index] = saved;
+        if (original != null) {
+          unawaited(_cancelHealthReminder(original));
+        }
+      }
+
+      clearHealthReminderDraft();
+      Get.back<void>();
+      unawaited(_scheduleAfterPermission(() => _scheduleHealthReminder(saved)));
+    } catch (error) {
+      Get.snackbar('Health Hub', '$error');
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  Future<void> setHealthReminderStopped(
+    HealthReminderModel reminder, {
+    required bool stopped,
+  }) async {
+    if (togglingHealthReminderId.value != null) return;
+    togglingHealthReminderId.value = reminder.id;
+    try {
+      final updated = await _repository.setHealthReminderDiscontinued(
+        reminder.id,
+        discontinued: stopped,
+      );
+      final index = healthReminders.indexWhere((item) => item.id == reminder.id);
+      if (index != -1) healthReminders[index] = updated;
+      if (stopped) {
+        unawaited(_cancelHealthReminder(reminder));
+      } else {
+        unawaited(
+          _scheduleAfterPermission(() => _scheduleHealthReminder(updated)),
+        );
+      }
+    } catch (error) {
+      Get.snackbar('Health Hub', '$error');
+    } finally {
+      togglingHealthReminderId.value = null;
+    }
+  }
+
+  Future<void> confirmDeleteHealthReminder(HealthReminderModel reminder) async {
+    final confirmed = await Get.dialog<bool>(
+      AlertDialog(
+        title: const Text('Delete this reminder?'),
+        content: Text('"${reminder.title}" will be permanently deleted.'),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back<bool>(result: false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Get.back<bool>(result: true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _repository.deleteHealthReminder(reminder.id);
+      healthReminders.removeWhere((item) => item.id == reminder.id);
+      unawaited(_cancelHealthReminder(reminder));
+    } catch (error) {
+      Get.snackbar('Health Hub', '$error');
+    }
+  }
+
+  static int _healthReminderNotificationId(
+    String reminderId,
+    int slot,
+    String timeId,
+  ) =>
+      NotificationService.idFor('health-$reminderId-$slot-$timeId');
+
+  Future<void> _scheduleHealthReminder(HealthReminderModel reminder) async {
+    if (reminder.isDiscontinued) return;
+    if (!_notifications.healthRemindersEnabled.value) {
+      await _cancelHealthReminder(reminder);
+      return;
+    }
+
+    final body = reminder.notes.trim().isEmpty
+        ? reminder.category
+        : '${reminder.category} — ${reminder.notes.trim()}';
+
+    if (reminder.isOneOff) {
+      final date = reminder.specificDate!;
+      for (final time in reminder.times) {
+        await _notifications.scheduleOnceAt(
+          id: _healthReminderNotificationId(reminder.id, 0, time.id),
+          dateTime: DateTime(
+            date.year,
+            date.month,
+            date.day,
+            time.hour,
+            time.minute,
+          ),
+          title: reminder.title,
+          body: body,
+          type: NotificationReminderType.health,
+        );
+      }
+      return;
+    }
+
+    final days =
+        reminder.days.isEmpty ? const [1, 2, 3, 4, 5, 6, 7] : reminder.days;
+    for (final weekday in days) {
+      for (final time in reminder.times) {
+        await _notifications.scheduleWeekly(
+          id: _healthReminderNotificationId(reminder.id, weekday, time.id),
+          weekday: weekday,
+          hour: time.hour,
+          minute: time.minute,
+          title: reminder.title,
+          body: body,
+          type: NotificationReminderType.health,
+        );
+      }
+    }
+  }
+
+  Future<void> _cancelHealthReminder(HealthReminderModel reminder) async {
+    final slots = reminder.isOneOff
+        ? const [0]
+        : (reminder.days.isEmpty ? const [1, 2, 3, 4, 5, 6, 7] : reminder.days);
+    await _notifications.cancelAllForIds([
+      for (final slot in slots)
+        for (final time in reminder.times)
+          _healthReminderNotificationId(reminder.id, slot, time.id),
+    ]);
+  }
+
+  Future<void> reconcileHealthReminders() async {
+    for (final reminder in healthReminders) {
+      if (reminder.isDiscontinued) {
+        await _cancelHealthReminder(reminder);
+      } else {
+        await _scheduleHealthReminder(reminder);
+      }
+    }
+  }
+
+  /// How long before a visit each reminder fires: a day ahead to plan around,
+  /// an hour to set off, then a last call. A single alert at the appointment
+  /// time itself would be useless — you are already late by then — and
+  /// anything tighter than 30 minutes arrives too late to act on.
+  static const _appointmentLeadMinutes = [1440, 60, 30];
+
+  static int _appointmentNotificationId(String appointmentId, int leadMinutes) =>
+      NotificationService.idFor('appointment-$appointmentId-$leadMinutes');
+
+  Future<void> _scheduleAppointmentReminders(
+    DoctorAppointmentModel appointment,
+  ) async {
+    await _cancelAppointmentReminders(appointment);
+    if (!_notifications.appointmentRemindersEnabled.value) return;
+    // Nothing to remind about once the visit is recorded as done or skipped.
+    if (!appointment.isPending) return;
+
+    for (final lead in _appointmentLeadMinutes) {
+      final fireAt =
+          appointment.appointmentAt.subtract(Duration(minutes: lead));
+      // scheduleOnceAt drops times already in the past on its own, so an
+      // appointment booked an hour from now simply gets the later stages.
+      await _notifications.scheduleOnceAt(
+        id: _appointmentNotificationId(appointment.id, lead),
+        dateTime: fireAt,
+        title: switch (lead) {
+          1440 => 'Appointment tomorrow',
+          60 => 'Appointment in 1 hour',
+          _ => 'Appointment in $lead minutes',
+        },
+        body: appointment.reason.trim().isEmpty
+            ? appointment.doctorName
+            : '${appointment.doctorName} — ${appointment.reason.trim()}',
+        type: NotificationReminderType.appointment,
+      );
+    }
+  }
+
+  Future<void> _cancelAppointmentReminders(
+    DoctorAppointmentModel appointment,
+  ) async {
+    await _notifications.cancelAllForIds([
+      for (final lead in _appointmentLeadMinutes)
+        _appointmentNotificationId(appointment.id, lead),
+    ]);
+  }
+
+  Future<void> reconcileAppointmentReminders() async {
+    for (final appointment in appointments) {
+      await _scheduleAppointmentReminders(appointment);
+    }
+  }
+
   Future<void> saveAppointment() async {
     final ids = _activeIds();
     if (ids == null) return;
@@ -1165,12 +1669,46 @@ class HealthHubController extends GetxController {
         appointments.insert(0, saved);
       }
       appointments.sort((a, b) => a.appointmentAt.compareTo(b.appointmentAt));
+      final scheduled = saved;
+      unawaited(
+        _scheduleAfterPermission(
+          () => _scheduleAppointmentReminders(scheduled),
+        ),
+      );
       clearAppointmentDraft();
       Get.back<void>();
     } catch (error) {
       Get.snackbar('Health Hub', '$error');
     } finally {
       isSaving.value = false;
+    }
+  }
+
+  /// Records what happened at a visit once its time has passed. Tapping the
+  /// status that is already set clears it back to pending, so a mistake is
+  /// one tap to undo rather than needing an edit.
+  Future<void> markAppointmentStatus(
+    DoctorAppointmentModel appointment,
+    String status,
+  ) async {
+    if (markingAppointmentId.value != null) return;
+    final next = appointment.status == status ? 'pending' : status;
+    markingAppointmentId.value = appointment.id;
+    try {
+      final updated = await _repository.setAppointmentStatus(
+        id: appointment.id,
+        status: next,
+      );
+      final index =
+          appointments.indexWhere((item) => item.id == appointment.id);
+      if (index != -1) {
+        appointments[index] = updated;
+      }
+      unawaited(_scheduleAppointmentReminders(updated));
+    } catch (error) {
+      Get.snackbar('Health Hub', '$error');
+    } finally {
+      markingAppointmentId.value = null;
     }
   }
 
@@ -1200,6 +1738,7 @@ class HealthHubController extends GetxController {
     try {
       await _repository.deleteAppointment(appointment.id);
       appointments.removeWhere((item) => item.id == appointment.id);
+      unawaited(_cancelAppointmentReminders(appointment));
     } catch (error) {
       Get.snackbar('Health Hub', '$error');
     }
@@ -1438,6 +1977,7 @@ class HealthHubController extends GetxController {
     medicines.clear();
     vitals.clear();
     vitalReminders.clear();
+    healthReminders.clear();
     appointments.clear();
     notes.clear();
     medicineIntakeLogs.clear();
@@ -1454,6 +1994,8 @@ class HealthHubController extends GetxController {
     vitalSecondValueController.dispose();
     vitalNotesController.dispose();
     vitalReminderNotesController.dispose();
+    healthReminderTitleController.dispose();
+    healthReminderNotesController.dispose();
     doctorNameController.dispose();
     appointmentReasonController.dispose();
     appointmentNotesController.dispose();
@@ -1466,6 +2008,10 @@ class HealthHubController extends GetxController {
       NotificationService.idFor('medicine-$medicineId-$doseId');
 
   Future<void> _scheduleMedicineReminders(MedicineReminderModel medicine) async {
+    // An as-needed medicine has no dose times to schedule from, and alerting
+    // daily for something taken occasionally is exactly what this feature
+    // exists to avoid.
+    if (medicine.isAsNeeded) return;
     if (medicine.isDiscontinued) return;
     if (!_notifications.medicineRemindersEnabled.value) {
       await _cancelMedicineReminders(medicine);

@@ -12,7 +12,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/services/session_service.dart';
-import '../../../core/utils/uuid_utils.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/providers/social_provider.dart';
 import '../../../data/repositories/user_repository.dart';
@@ -226,7 +225,17 @@ class AuthController extends GetxController {
   }
 
   Future<void> _primeSocialProviders() async {
-    if (Platform.isIOS || Platform.isMacOS || Platform.isAndroid) {
+    // Android has no native Sign in with Apple, so it falls back to the web
+    // OAuth flow, which needs an Apple client secret configured in Supabase.
+    // That secret requires an active Apple Developer Program membership to
+    // generate, and ours has lapsed — so on Android the button can only ever
+    // produce a "missing OAuth secret" error. Hidden until the membership is
+    // renewed and the secret is set. See pending.md.
+    if (Platform.isAndroid) {
+      appleSignInAvailable.value = false;
+      return;
+    }
+    if (Platform.isIOS || Platform.isMacOS) {
       appleSignInAvailable.value = true;
       return;
     }
@@ -260,7 +269,12 @@ class AuthController extends GetxController {
 
     final existingUser = await _userRepository.findUserByEmail(email);
     if (existingUser != null) {
-      if (UuidUtils.isUuid(existingUser.id)) {
+      // The locally cached user record's id must match this Supabase Auth
+      // session's real id, not just "look like a UUID" — a stale id here
+      // (e.g. left over from a local dev sign-up, or a previous Supabase
+      // session) silently gets sent as `user_id` on every insert, which
+      // every owner-scoped RLS policy (`auth.uid() = user_id`) then rejects.
+      if (existingUser.id == authUser.id) {
         return existingUser;
       }
       await _migrateLegacyTextTableData(
@@ -331,7 +345,24 @@ class AuthController extends GetxController {
     if (oldUserId.trim().isEmpty || oldUserId == newUserId) {
       return;
     }
-    const tables = ['food_logs', 'step_logs', 'ai_insights'];
+    const tables = [
+      'food_logs',
+      'step_logs',
+      'ai_insights',
+      'health_medicines',
+      'health_medicine_intake_logs',
+      'health_vitals',
+      'health_vital_reminders',
+      'health_appointments',
+      'health_records',
+      'meal_plans',
+      'meal_plan_item_logs',
+      'routine_plans',
+      'routine_item_logs',
+      'reading_books',
+      'reading_logs',
+      'emotion_check_ins',
+    ];
     for (final table in tables) {
       try {
         await _supabase
