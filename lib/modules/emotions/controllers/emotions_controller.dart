@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/services/developer_gallery_service.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../../core/services/session_service.dart';
 import '../../../data/models/emotion_check_in_model.dart';
 import '../../../data/repositories/emotions_repository.dart';
@@ -70,18 +73,43 @@ class EmotionsController extends GetxController {
     }
   }
 
+  /// What the AI step is doing right now, shown in the blocking dialog while
+  /// the user waits — the call takes several seconds and a disabled button
+  /// alone gave no sign that anything was happening.
+  final aiStage = ''.obs;
+
   Future<void> askAtomAi() async {
     isSubmitting.value = true;
+    aiStage.value = 'Reading how you are feeling…';
     try {
-      aiAdvice.value = await _aiController.supportEmotion(
-        emotion: selectedEmotion.value,
-        intensity: intensity.value.round(),
-        reason: reasonController.text.trim(),
-      );
+      // Stages are time-based rather than tied to real callbacks: there is a
+      // single AI request with no intermediate progress to report, so this
+      // narrates the wait honestly without pretending to track it.
+      final narrator = Timer(const Duration(seconds: 3), () {
+        if (isSubmitting.value) {
+          aiStage.value = 'Thinking about what might help…';
+        }
+      });
+      final narrator2 = Timer(const Duration(seconds: 8), () {
+        if (isSubmitting.value) {
+          aiStage.value = 'Putting the response together…';
+        }
+      });
+      try {
+        aiAdvice.value = await _aiController.supportEmotion(
+          emotion: selectedEmotion.value,
+          intensity: intensity.value.round(),
+          reason: reasonController.text.trim(),
+        );
+      } finally {
+        narrator.cancel();
+        narrator2.cancel();
+      }
     } catch (error) {
       Get.snackbar('Emotions Hub', '$error');
     } finally {
       isSubmitting.value = false;
+      aiStage.value = '';
     }
   }
 
@@ -107,6 +135,7 @@ class EmotionsController extends GetxController {
         aiAdvice: finalAdvice,
       );
       checkIns.insert(0, saved);
+      Get.find<AnalyticsService>().emotionCheckInSaved();
       clearDraft();
       Get.snackbar('Emotions Hub', 'Check-in saved.');
     } catch (error) {

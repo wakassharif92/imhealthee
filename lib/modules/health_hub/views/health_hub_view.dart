@@ -441,9 +441,9 @@ class _MedicinesTab extends StatelessWidget {
             ),
             const SizedBox(height: 18),
             FilledButton.icon(
-              onPressed: () => _openLogMedicineSheet(context, controller),
-              icon: const Icon(Icons.add_circle_outline_rounded),
-              label: const Text('Log medicine'),
+              onPressed: () => _openSheet(context, 'medicine', controller),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add medicine'),
             ),
           ],
         );
@@ -478,15 +478,6 @@ class _MedicinesTab extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () => _openLogMedicineSheet(context, controller),
-              icon: const Icon(Icons.add_circle_outline_rounded),
-              label: const Text('Log medicine'),
-            ),
           ),
           const SizedBox(height: 18),
           if (asNeeded.isNotEmpty) ...[
@@ -2241,6 +2232,12 @@ void _openSheet(
   Widget child;
   switch (type) {
     case 'medicine':
+      // A chooser rather than the schedule form directly: "Add medicine" and
+      // "Log medicine" used to be separate buttons that looked alike, and
+      // nobody could tell which one they wanted.
+      child = _MedicineActionSheet(controller: controller);
+      break;
+    case 'medicine_scheduled':
       controller.clearMedicineDraft();
       child = _MedicineSheet(controller: controller);
       break;
@@ -5121,4 +5118,128 @@ Future<void> _openAsNeededHistorySheet(
       );
     },
   );
+}
+
+/// Asks which kind of medicine entry this is before showing either form.
+///
+/// Scheduled medicines and as-needed doses are genuinely different things —
+/// one sets dose times and fires reminders, the other records something
+/// already taken — but as two similarly worded buttons they were
+/// indistinguishable. Stating the difference here, once, removes the guess.
+class _MedicineActionSheet extends StatelessWidget {
+  const _MedicineActionSheet({required this.controller});
+
+  final HealthHubController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return _HealthSheet(
+      title: 'Add medicine',
+      children: [
+        Text(
+          'Which of these do you need?',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+        ),
+        const SizedBox(height: 16),
+        _MedicineActionCard(
+            icon: Icons.alarm_rounded,
+            title: 'Medicine I take regularly',
+            subtitle:
+                'Set the dose times and get a reminder for each one. Shows in '
+                'your daily checklist.',
+          onTap: () {
+            Navigator.of(context).pop();
+            _openSheet(context, 'medicine_scheduled', controller);
+          },
+        ),
+        const SizedBox(height: 12),
+        _MedicineActionCard(
+          icon: Icons.healing_outlined,
+          title: 'Log a dose I just took',
+          subtitle:
+              'For something taken as needed — a painkiller, an injection. '
+              'No reminders are set.',
+          onTap: () {
+            Navigator.of(context).pop();
+            _openLogMedicineSheet(context, controller);
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _MedicineActionCard extends StatelessWidget {
+  const _MedicineActionCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Ink(
+          decoration: BoxDecoration(
+            color: colors.primary.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: colors.primary.withValues(alpha: 0.20)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: colors.primary,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(icon, color: colors.onPrimary),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            height: 1.35,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

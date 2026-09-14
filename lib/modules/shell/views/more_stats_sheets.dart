@@ -193,8 +193,12 @@ class NutritionStatsSheet extends StatelessWidget {
             _MealPlanStatsSection(range: range),
             const SizedBox(height: 18),
             _MedicineStatsSection(range: range),
-            const SizedBox(height: 18),
-            _RoutineStatsSection(range: range),
+            // Routine stats are hidden along with the Routine Plan menu entry
+            // while the module is replaced by Habits in Phase 2 (see
+            // pending.md) — showing stats for something the user can no
+            // longer open would be a dead end. The section itself is kept.
+            // const SizedBox(height: 18),
+            // _RoutineStatsSection(range: range),
             // Book reading stats are part of Phase 2 and intentionally hidden
             // from production Statistics for now.
             // const SizedBox(height: 18),

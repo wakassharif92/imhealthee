@@ -49,6 +49,20 @@ class SubscriptionStatusModel {
   int get remainingCredits =>
       (creditLimit - creditsUsed).clamp(0, creditLimit);
 
+  /// What the next tier up would give, for the out-of-credits prompt. A free
+  /// user is shown the monthly plan's allowance; a monthly subscriber the
+  /// yearly one. Naming a concrete number lands better than "upgrade for more".
+  String get upgradeCreditsLabel {
+    switch (plan) {
+      case SubscriptionPlan.free:
+        return '600 credits';
+      case SubscriptionPlan.monthly:
+        return '800 credits';
+      case SubscriptionPlan.yearly:
+        return 'more credits';
+    }
+  }
+
   String get planName {
     switch (plan) {
       case SubscriptionPlan.free:
@@ -71,14 +85,4 @@ class SubscriptionStatusModel {
     }
   }
 
-  String get priceLabel {
-    switch (plan) {
-      case SubscriptionPlan.free:
-        return 'PKR 0';
-      case SubscriptionPlan.monthly:
-        return 'PKR 299 / \$2.99';
-      case SubscriptionPlan.yearly:
-        return 'PKR 2,999 / \$24.99';
-    }
-  }
 }

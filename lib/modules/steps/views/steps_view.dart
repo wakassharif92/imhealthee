@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:imhealthee/modules/steps/controllers/steps_controller.dart';
@@ -321,7 +323,24 @@ class _StepsBarChart extends StatelessWidget {
 
     return SizedBox(
       height: 220,
-      child: Row(
+      // Bars used to be pure Expanded, so they always split the full width
+      // between them. On the yearly view that means two points each taking
+      // half the screen — and with a 999 corner radius a bar that wide stops
+      // looking like a bar at all and renders as one huge blob. Capping the
+      // width and deriving the radius from it keeps a bar looking like a bar
+      // whether there are 2 points or 30.
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final slotWidth = constraints.maxWidth / points.length;
+          final barWidth = math.min(
+            _maxBarWidth,
+            math.max(_minBarWidth, slotWidth - 12),
+          );
+          // Half the width gives the intended pill shape at any size, and can
+          // never round more than the bar actually is.
+          final radius = barWidth / 2;
+
+          return Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: points
             .map(
@@ -340,18 +359,25 @@ class _StepsBarChart extends StatelessWidget {
                         child: Align(
                           alignment: Alignment.bottomCenter,
                           child: FractionallySizedBox(
-                            heightFactor: point.value / safeMax,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: color,
-                                borderRadius: BorderRadius.circular(999),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: color.withValues(alpha: 0.25),
-                                    blurRadius: 16,
-                                    offset: const Offset(0, 8),
+                            heightFactor:
+                                (point.value / safeMax).clamp(0.0, 1.0),
+                            child: Center(
+                              child: SizedBox(
+                                width: barWidth,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: color,
+                                    borderRadius:
+                                        BorderRadius.circular(radius),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: color.withValues(alpha: 0.25),
+                                        blurRadius: 16,
+                                        offset: const Offset(0, 8),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
@@ -368,9 +394,16 @@ class _StepsBarChart extends StatelessWidget {
               ),
             )
             .toList(),
+          );
+        },
       ),
     );
   }
+
+  /// Wide enough to read, narrow enough that two yearly points still look like
+  /// bars rather than filling half the screen each.
+  static const double _maxBarWidth = 34;
+  static const double _minBarWidth = 6;
 
   String _shortValue(int value) {
     if (value >= 1000000) {

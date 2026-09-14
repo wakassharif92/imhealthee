@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/services/app_review_service.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/services/hydration_environment_service.dart';
 import '../../../core/widgets/app_button.dart';
@@ -243,39 +245,67 @@ class ProfileView extends GetView<ProfileController> {
               ),
               const SizedBox(height: 12),
               Card(
-                child: Obx(
-                  () => SwitchListTile(
-                    value: controller.themeService.isDarkMode,
-                    onChanged: controller.toggleTheme,
-                    title: const Text('Dark mode'),
-                    subtitle: Text(
-                      controller.themeService.isDarkMode
-                          ? 'Using the dark theme.'
-                          : 'Using the light theme.',
-                    ),
-                    secondary: Icon(
-                      controller.themeService.isDarkMode
-                          ? Icons.dark_mode_outlined
-                          : Icons.light_mode_outlined,
+                child: ListTile(
+                  leading: const Icon(Icons.star_border_rounded),
+                  title: const Text('Rate ImHealthee'),
+                  subtitle: const Text(
+                    'Tell others what you think on the Play Store.',
+                  ),
+                  trailing: const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 16,
+                  ),
+                  // Opens the store listing rather than asking Play for the
+                  // in-app sheet: that request is rate-limited and often shows
+                  // nothing, which from a button the user pressed would just
+                  // look broken.
+                  onTap: () => Get.find<AppReviewService>().openStoreListing(),
+                ),
+              ),
+              // Dark mode toggle hidden. The theme itself still works — this
+              // only removes the manual switch — so uncommenting brings it
+              // back exactly as it was.
+              // const SizedBox(height: 12),
+              // Card(
+              //   child: Obx(
+              //     () => SwitchListTile(
+              //       value: controller.themeService.isDarkMode,
+              //       onChanged: controller.toggleTheme,
+              //       title: const Text('Dark mode'),
+              //       subtitle: Text(
+              //         controller.themeService.isDarkMode
+              //             ? 'Using the dark theme.'
+              //             : 'Using the light theme.',
+              //       ),
+              //       secondary: Icon(
+              //         controller.themeService.isDarkMode
+              //             ? Icons.dark_mode_outlined
+              //             : Icons.light_mode_outlined,
+              //       ),
+              //     ),
+              //   ),
+              // ),
+              // Debug builds only. Switching this on makes the app open into a
+              // mock-data gallery on *every* launch, so a curious user in
+              // production would effectively lose access to their own app and
+              // have no idea why.
+              if (!kReleaseMode) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Obx(
+                    () => SwitchListTile(
+                      value: controller.developerGalleryService.enabled.value,
+                      onChanged: controller.toggleDeveloperGallery,
+                      title: const Text('Developer Gallery'),
+                      subtitle: const Text(
+                        'Open straight into a screenshot gallery of every '
+                        'core screen with mock data, on every launch.',
+                      ),
+                      secondary: const Icon(Icons.photo_camera_outlined),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Card(
-                child: Obx(
-                  () => SwitchListTile(
-                    value: controller.developerGalleryService.enabled.value,
-                    onChanged: controller.toggleDeveloperGallery,
-                    title: const Text('Developer Gallery'),
-                    subtitle: const Text(
-                      'Open straight into a screenshot gallery of every '
-                      'core screen with mock data, on every launch.',
-                    ),
-                    secondary: const Icon(Icons.photo_camera_outlined),
-                  ),
-                ),
-              ),
+              ],
               const SizedBox(height: 12),
               Card(
                 child: Obx(

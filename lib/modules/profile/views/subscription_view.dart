@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import '../../../core/services/analytics_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/config/app_config.dart';
@@ -111,7 +112,11 @@ class SubscriptionView extends GetView<SubscriptionController> {
                         label: status.isPremium
                             ? 'View plan details'
                             : 'Buy membership',
-                        onTap: () => Get.to(() => const PlanDetailsView()),
+                        onTap: () {
+                          Get.find<AnalyticsService>()
+                              .paywallViewed('subscription_screen');
+                          Get.to(() => const PlanDetailsView());
+                        },
                       ),
                       const SizedBox(height: 14),
                       _SecondaryMembershipButton(

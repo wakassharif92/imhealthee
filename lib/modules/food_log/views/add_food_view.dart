@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:get/get.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_gradient_background.dart';
 import '../../../data/models/food_entry_model.dart';
+import '../../../data/repositories/ai_repository.dart';
 import '../controllers/food_controller.dart';
 
 class AddFoodView extends GetView<FoodController> {
@@ -72,10 +74,12 @@ class AddLogTypeSheet extends StatelessWidget {
     Key? key,
     required this.onFoodTap,
     required this.onDrinkTap,
+    required this.onQuickCheckTap,
   }) : super(key: key);
 
   final VoidCallback onFoodTap;
   final VoidCallback onDrinkTap;
+  final VoidCallback onQuickCheckTap;
 
   @override
   Widget build(BuildContext context) {
@@ -84,9 +88,12 @@ class AddLogTypeSheet extends StatelessWidget {
     final bottomSafePadding = MediaQuery.of(context).padding.bottom;
 
     return _ThemedLogSheetFrame(
-      initialChildSize: 0.44,
-      minChildSize: 0.36,
-      maxChildSize: 0.56,
+      // Raised from 0.44/0.36/0.56 when Quick Check was added below the two
+      // logging cards — the Row above is Expanded, so without more height it
+      // squeezes Food and Drink rather than growing the sheet.
+      initialChildSize: 0.54,
+      minChildSize: 0.44,
+      maxChildSize: 0.66,
       child: Padding(
         padding: EdgeInsets.fromLTRB(18, 12, 18, 24 + bottomSafePadding),
         child: Column(
@@ -134,7 +141,77 @@ class AddLogTypeSheet extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 12),
+            // Full width and below the two logging tiles: this one answers a
+            // question rather than creating an entry, so it reads as a
+            // separate kind of action instead of a third meal type.
+            _QuickCheckCard(onTap: onQuickCheckTap),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickCheckCard extends StatelessWidget {
+  const _QuickCheckCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Ink(
+          decoration: BoxDecoration(
+            color: colors.primary.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: colors.primary.withValues(alpha: 0.22)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: colors.primary,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.center_focus_strong_rounded,
+                  color: colors.onPrimary,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Quick Check',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Scan food to see its nutrition instantly — logging optional',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
+            ],
+          ),
         ),
       ),
     );
@@ -1168,6 +1245,481 @@ class AddFoodForm extends GetView<FoodController> {
           ],
         );
       },
+    );
+  }
+}
+
+
+/// Quick Check: opens the moment the photo is taken, shows what it is doing
+/// while the upload and scan run, then reveals the result in the same sheet.
+///
+/// The sheet is deliberately non-dismissible during that work — the caller
+/// passes isDismissible/enableDrag false and this widget blocks the back
+/// gesture — because closing mid-scan would strand an uploaded image and the
+/// user would have paid a credit for nothing.
+class QuickCheckResultSheet extends StatefulWidget {
+  const QuickCheckResultSheet({
+    Key? key,
+    required this.photoPath,
+    required this.controller,
+  }) : super(key: key);
+
+  final String photoPath;
+  final FoodController controller;
+
+  @override
+  State<QuickCheckResultSheet> createState() => _QuickCheckResultSheetState();
+}
+
+class _QuickCheckResultSheetState extends State<QuickCheckResultSheet> {
+  final _textController = TextEditingController();
+  FoodScanResult? _base;
+  String _scannedText = '';
+  double _portion = 1;
+  bool _saved = false;
+  bool _failed = false;
+
+  static const _portions = [0.5, 1.0, 1.5, 2.0];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _runScan());
+  }
+
+  @override
+  void dispose() {
+    if (!_saved) {
+      unawaited(widget.controller.discardQuickCheck());
+    }
+    _textController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runScan() async {
+    final result =
+        await widget.controller.scanQuickCheckPhoto(widget.photoPath);
+    if (!mounted) return;
+    if (result == null) {
+      setState(() => _failed = true);
+      return;
+    }
+    setState(() {
+      _base = result;
+      _scannedText = [
+        result.detectedFood,
+        if (result.estimatedAmount.isNotEmpty) result.estimatedAmount,
+      ].join(' - ');
+      _textController.text = _scannedText;
+    });
+  }
+
+  /// True once the user has changed the food away from what was scanned, at
+  /// which point the macros on screen describe a different meal than the text
+  /// does and must not be presented as still correct.
+  bool get _isStale =>
+      _base != null &&
+      _textController.text.trim() != _scannedText.trim() &&
+      _textController.text.trim().isNotEmpty;
+
+  FoodScanResult? get _scaled => _base?.scaled(_portion);
+
+  Future<void> _recalculate() async {
+    final result =
+        await widget.controller.recalculateQuickCheck(_textController.text);
+    if (result == null || !mounted) return;
+    setState(() {
+      _base = result;
+      // The corrected text becomes the new baseline, so the stale warning
+      // clears without overwriting what the user typed.
+      _scannedText = _textController.text.trim();
+      _portion = 1;
+    });
+  }
+
+  Future<void> _addToLog() async {
+    final result = _scaled;
+    if (result == null) return;
+    final added = await widget.controller.addQuickCheckToLog(
+      text: _textController.text,
+      result: result,
+    );
+    if (!added || !mounted) return;
+    _saved = true;
+    Navigator.of(context).pop();
+    Get.snackbar('Added', "Saved to today's log with its nutrition.");
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Obx(() {
+      final isBusy = widget.controller.isQuickChecking.value;
+      return PopScope(
+        // Nothing to cancel cleanly mid-scan, so the back gesture is ignored
+        // until the work finishes.
+        canPop: !isBusy,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom,
+          ),
+          child: Container(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(32)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _SheetHandle(),
+                      const SizedBox(height: 18),
+                      Text(
+                        'Quick Check',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _base == null
+                            ? 'Reading your photo — this takes a few seconds.'
+                            : 'Estimated from your photo. Adjust it if the portion looks off.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                      ),
+                      const SizedBox(height: 18),
+                      if (_base == null)
+                        _QuickCheckLoading(
+                          photoPath: widget.photoPath,
+                          failed: _failed,
+                          onClose: () => Navigator.of(context).pop(),
+                        )
+                      else
+                        ..._buildResult(context, isBusy),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  List<Widget> _buildResult(BuildContext context, bool isBusy) {
+    final colors = Theme.of(context).colorScheme;
+    final scaled = _scaled!;
+    final stale = _isStale;
+
+    return [
+      TextField(
+        controller: _textController,
+        textCapitalization: TextCapitalization.sentences,
+        enabled: !isBusy,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
+          labelText: 'Food',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      if (stale) ...[
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: colors.tertiaryContainer.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.info_outline_rounded,
+                  size: 18, color: colors.onSurfaceVariant),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'You changed the food — the numbers below are still for what '
+                  'was scanned. Recalculate to update them.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.3,
+                      ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: isBusy ? null : _recalculate,
+            icon: isBusy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+            label: Text(isBusy ? 'Recalculating…' : 'Recalculate nutrition'),
+          ),
+        ),
+      ],
+      const SizedBox(height: 16),
+      Text(
+        'Portion',
+        style: Theme.of(context)
+            .textTheme
+            .titleSmall
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 8),
+      // Scaling happens on-device, so correcting the portion costs nothing —
+      // only a wrong food needs another AI call.
+      Wrap(
+        spacing: 8,
+        children: _portions
+            .map(
+              (value) => ChoiceChip(
+                label: Text(
+                  value == value.roundToDouble()
+                      ? '${value.toInt()}x'
+                      : '${value}x',
+                ),
+                selected: _portion == value,
+                showCheckmark: false,
+                shape: const StadiumBorder(),
+                onSelected:
+                    isBusy ? null : (_) => setState(() => _portion = value),
+              ),
+            )
+            .toList(),
+      ),
+      const SizedBox(height: 20),
+      if (scaled.hasNutrition)
+        // Dimmed while stale so the numbers do not read as confirmed for the
+        // food the user just typed.
+        Opacity(
+          opacity: stale ? 0.45 : 1,
+          child: _QuickCheckMacros(result: scaled),
+        )
+      else
+        Text(
+          'Nutrition could not be estimated for this photo. You can still log '
+          'it and calculate nutrition afterwards.',
+          style: Theme.of(context)
+              .textTheme
+              .bodyMedium
+              ?.copyWith(color: colors.onSurfaceVariant),
+        ),
+      const SizedBox(height: 22),
+      SizedBox(
+        width: double.infinity,
+        child: stale
+            ? OutlinedButton.icon(
+                onPressed: isBusy ? null : _addToLog,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text("Add anyway to today's log"),
+              )
+            : FilledButton.icon(
+                onPressed: isBusy ? null : _addToLog,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text("Add to today's log"),
+              ),
+      ),
+      const SizedBox(height: 8),
+      SizedBox(
+        width: double.infinity,
+        child: TextButton(
+          onPressed: isBusy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Just checking, close'),
+        ),
+      ),
+    ];
+  }
+}
+
+/// The waiting state: the photo the user just took, with a live line naming
+/// the step in progress. Showing their own photo makes the wait feel like the
+/// app is working on *their* meal rather than hanging.
+class _QuickCheckLoading extends StatelessWidget {
+  const _QuickCheckLoading({
+    required this.photoPath,
+    required this.failed,
+    required this.onClose,
+  });
+
+  final String photoPath;
+  final bool failed;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final controller = Get.find<FoodController>();
+
+    return Column(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(24),
+          child: Image.file(
+            File(photoPath),
+            height: 180,
+            width: double.infinity,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          ),
+        ),
+        const SizedBox(height: 20),
+        if (failed) ...[
+          Icon(Icons.no_food_rounded, size: 32, color: colors.onSurfaceVariant),
+          const SizedBox(height: 12),
+          Text(
+            'No food detected',
+            style: Theme.of(context)
+                .textTheme
+                .titleMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Try again with a clearer photo of the meal.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 18),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(onPressed: onClose, child: const Text('Close')),
+          ),
+        ] else ...[
+          const SizedBox(
+            width: 28,
+            height: 28,
+            child: CircularProgressIndicator(strokeWidth: 3),
+          ),
+          const SizedBox(height: 16),
+          Obx(
+            () => Text(
+              controller.quickCheckStage.value.isEmpty
+                  ? 'Getting started…'
+                  : controller.quickCheckStage.value,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Please keep this open.',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ],
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+class _QuickCheckMacros extends StatelessWidget {
+  const _QuickCheckMacros({required this.result});
+
+  final FoodScanResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: colors.primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: colors.primary.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+        children: [
+          Text(
+            '${result.caloriesKcal}',
+            style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: colors.primary,
+                ),
+          ),
+          Text(
+            'estimated kcal',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              _MacroPill(label: 'Protein', grams: result.proteinGrams!),
+              const SizedBox(width: 8),
+              _MacroPill(label: 'Carbs', grams: result.carbsGrams!),
+              const SizedBox(width: 8),
+              _MacroPill(label: 'Fat', grams: result.fatGrams!),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MacroPill extends StatelessWidget {
+  const _MacroPill({required this.label, required this.grams});
+
+  final String label;
+  final int grams;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          children: [
+            Text(
+              '${grams}g',
+              style: Theme.of(context)
+                  .textTheme
+                  .titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            Text(
+              label,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: colors.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

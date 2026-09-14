@@ -1,3 +1,5 @@
+import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -6,6 +8,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'bindings/initial_binding.dart';
 import 'core/config/app_config.dart';
+import 'core/services/analytics_service.dart';
+import 'core/services/app_review_service.dart';
 import 'core/services/developer_gallery_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/remote_config_service.dart';
@@ -27,10 +31,23 @@ Future<void> main() async {
       anonKey: AppConfig.supabaseAnonKey,
     );
   }
+  // Registered before Firebase so every later Get.find succeeds whether or
+  // not Firebase came up; the service simply stays inert if it did not.
+  final analytics =
+      Get.put<AnalyticsService>(AnalyticsService(), permanent: true);
+  try {
+    await Firebase.initializeApp();
+    analytics.attach(FirebaseAnalytics.instance);
+  } catch (_) {
+    // Analytics is never worth blocking a launch for — a missing or broken
+    // Firebase config leaves the app fully working with reporting disabled.
+  }
+
   final prefs = await SharedPreferences.getInstance();
   Get.put<SessionService>(SessionService(prefs), permanent: true);
   Get.put<UserProvider>(UserProvider(prefs), permanent: true);
   Get.put<ThemeService>(ThemeService(), permanent: true);
+  Get.put<AppReviewService>(AppReviewService(prefs), permanent: true);
   Get.put<DeveloperGalleryService>(
     DeveloperGalleryService(prefs),
     permanent: true,
@@ -53,6 +70,14 @@ class ImHealtheeApp extends StatelessWidget {
     final session = Get.find<SessionService>();
     final developerGallery = Get.find<DeveloperGalleryService>();
     final remoteConfig = Get.find<RemoteConfigService>();
+    // Attached to every GetMaterialApp below, not just the main one: the
+    // maintenance and force-update gates are separate app roots, and they are
+    // precisely the screens where you most need to know how many people
+    // arrived and left.
+    final analyticsObserver = Get.find<AnalyticsService>().observer;
+    final observers = <NavigatorObserver>[
+      if (analyticsObserver != null) analyticsObserver,
+    ];
     return Obx(() {
       // Maintenance and forced updates take priority over everything else,
       // including the developer gallery — neither can be bypassed.
@@ -63,6 +88,7 @@ class ImHealtheeApp extends StatelessWidget {
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
           themeMode: themeService.themeMode.value,
+          navigatorObservers: observers,
           home: const MaintenanceView(),
         );
       }
@@ -73,6 +99,7 @@ class ImHealtheeApp extends StatelessWidget {
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
           themeMode: themeService.themeMode.value,
+          navigatorObservers: observers,
           home: const ForceUpdateView(),
         );
       }
@@ -82,6 +109,7 @@ class ImHealtheeApp extends StatelessWidget {
         theme: AppTheme.light,
         darkTheme: AppTheme.dark,
         themeMode: themeService.themeMode.value,
+        navigatorObservers: observers,
         initialBinding: InitialBinding(),
         initialRoute: developerGallery.enabled.value
             ? AppRoutes.developerGallery

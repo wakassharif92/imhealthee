@@ -40,15 +40,28 @@ class AIRepository {
 
   Future<FoodScanResult> scanFoodFromImage({
     required String imageUrl,
+    String? foodHint,
   }) async {
     try {
-      final response = await _client.functions.invoke(
-        AppConfig.atomAiFunctionName,
-        body: {
-          'type': 'food_scan',
-          'image_url': imageUrl,
-        },
-      );
+      final response = await _client.functions
+          .invoke(
+            AppConfig.atomAiFunctionName,
+            body: {
+              'type': 'food_scan',
+              'image_url': imageUrl,
+              if (foodHint != null && foodHint.trim().isNotEmpty)
+                'food_hint': foodHint.trim(),
+            },
+          )
+          // A vision call is slower than a text one, but it must still end:
+          // the Quick Check sheet blocks itself while this runs, so without a
+          // timeout a hung request would leave the user unable to close it.
+          .timeout(
+            const Duration(seconds: 45),
+            onTimeout: () => throw Exception(
+              'The scan is taking too long. Please try again.',
+            ),
+          );
 
       final data = response.data;
       if (data is Map<String, dynamic>) {
@@ -62,6 +75,10 @@ class AIRepository {
           detectedFood: '${data['detected_food'] ?? ''}'.trim(),
           estimatedAmount: '${data['estimated_amount'] ?? ''}'.trim(),
           message: '${data['message'] ?? ''}'.trim(),
+          caloriesKcal: _intOrNull(data['calories_kcal']),
+          proteinGrams: _intOrNull(data['protein_g']),
+          carbsGrams: _intOrNull(data['carbs_g']),
+          fatGrams: _intOrNull(data['fat_g']),
         );
       }
 
@@ -1567,18 +1584,62 @@ class _ComparisonRanges {
   final String previousLabel;
 }
 
+/// Null rather than 0 for anything missing or unparseable, so "the model
+/// didn't say" is never stored as a real zero-calorie reading.
+int? _intOrNull(dynamic value) {
+  if (value == null) return null;
+  final parsed = value is num ? value.toDouble() : double.tryParse('$value');
+  if (parsed == null || !parsed.isFinite || parsed < 0) return null;
+  return parsed.round();
+}
+
 class FoodScanResult {
   const FoodScanResult({
     required this.foodDetected,
     required this.detectedFood,
     required this.estimatedAmount,
     required this.message,
+    this.caloriesKcal,
+    this.proteinGrams,
+    this.carbsGrams,
+    this.fatGrams,
   });
 
   final bool foodDetected;
   final String detectedFood;
   final String estimatedAmount;
   final String message;
+
+  /// Estimated for the portion named in [estimatedAmount], returned by the
+  /// same vision call as the identification. Null when the model could not
+  /// produce a usable set — never zero, so "unknown" is not mistaken for
+  /// "this meal has no calories".
+  final int? caloriesKcal;
+  final int? proteinGrams;
+  final int? carbsGrams;
+  final int? fatGrams;
+
+  bool get hasNutrition =>
+      caloriesKcal != null &&
+      proteinGrams != null &&
+      carbsGrams != null &&
+      fatGrams != null;
+
+  /// Scales every macro by [factor], for the portion stepper on the Quick
+  /// Check result. Done on-device so changing the portion costs no AI call.
+  FoodScanResult scaled(double factor) {
+    if (!hasNutrition) return this;
+    return FoodScanResult(
+      foodDetected: foodDetected,
+      detectedFood: detectedFood,
+      estimatedAmount: estimatedAmount,
+      message: message,
+      caloriesKcal: (caloriesKcal! * factor).round(),
+      proteinGrams: (proteinGrams! * factor).round(),
+      carbsGrams: (carbsGrams! * factor).round(),
+      fatGrams: (fatGrams! * factor).round(),
+    );
+  }
 }
 
 class _GeneratedInsight {

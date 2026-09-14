@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 type FoodEntryPayload = {
   id?: string | null;
   entry_type?: string | null;
@@ -54,6 +56,10 @@ type AtomAiRequest =
   | {
       type: "food_scan";
       image_url?: string | null;
+      // The user corrected what the AI first identified. Their description
+      // wins over the model's own reading — they can see the plate, it only
+      // sees a photo — while the image still drives the portion estimate.
+      food_hint?: string | null;
     }
   | {
       type: "food_entry";
@@ -196,10 +202,22 @@ type FoodScanResponse = {
   detected_food: string;
   estimated_amount: string;
   message: string;
+  // Returned in the same vision call as the identification, so a photo entry
+  // needs one AI round trip instead of a scan followed by a separate
+  // nutrition call. Null when no food was detected.
+  calories_kcal: number | null;
+  protein_g: number | null;
+  carbs_g: number | null;
+  fat_g: number | null;
 };
 
 type AiProvider = {
   name: "qwen" | "openai";
+  /// Reporting only. Both Qwen accounts must keep name "qwen" because that is
+  /// what selects the request format, but recording them under one label would
+  /// merge the free and paid keys into a single row and hide the moment the
+  /// free quota runs out — which is the main thing ai_usage exists to show.
+  label?: string;
   apiKey: string;
   model: string;
   baseUrl?: string;
@@ -247,7 +265,11 @@ const foodScanDeveloperPrompt = [
   "If the food appears to be packaged, mention the likely packet or serving amount, such as '1 small packet (about 45 g)' or '1 can (330 ml)'.",
   "If an exact amount is unclear, give a cautious estimate based on the visible portion size and common serving size.",
   "Return only valid JSON with no markdown and no extra text.",
-  'Use this exact shape: {"food_detected":true,"detected_food":"Chicken biryani","estimated_amount":"about 250 g","message":"Short helpful sentence."}',
+  'Use this exact shape: {"food_detected":true,"detected_food":"Chicken biryani","estimated_amount":"about 250 g","calories_kcal":520,"protein_g":24,"carbs_g":62,"fat_g":19,"message":"Short helpful sentence."}',
+  "Also estimate the nutrition for the amount you stated in estimated_amount, not for a generic 100 g serving.",
+  "calories_kcal, protein_g, carbs_g and fat_g must be whole numbers, and must be consistent with each other: protein and carbs are about 4 kcal per gram and fat about 9 kcal per gram, so the macros should roughly account for the calories you give.",
+  "Account for visible cooking oil, ghee, butter, sauces and dressings — these are the most commonly missed calories in a photo.",
+  "If no food is clearly visible, set calories_kcal, protein_g, carbs_g and fat_g to null.",
   "food_detected must be true only if actual food is visible.",
   "detected_food must be a short editable food description, like 'Chicken biryani with raita' or 'Fruit chaat'.",
   "estimated_amount must be a short editable amount string, like 'about 250 g', '2 slices', '1 bowl', or '1 small packet (about 45 g)'.",
@@ -255,6 +277,74 @@ const foodScanDeveloperPrompt = [
   "If no food is clearly visible, leave estimated_amount empty too.",
   "message should be one short sentence. If no food is detected, clearly say that no food was detected in the image.",
 ].join(" ");
+
+/// Per-request context so the low-level provider calls can record what they
+/// cost without every one of the fourteen call sites having to thread the
+/// request type and user down by hand. AsyncLocalStorage keeps this correct
+/// when several requests share an isolate; a module-level variable would not.
+const requestContext = new AsyncLocalStorage<
+  { requestType: string; userId: string | null }
+>();
+
+type TokenUsage = {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  completion_tokens_details?: { reasoning_tokens?: number };
+};
+
+/// Writes one row per provider call. Deliberately fire-and-forget and fully
+/// swallowed: cost telemetry must never be able to fail a user's request.
+function recordUsage(
+  provider: AiProvider,
+  usage: TokenUsage | undefined,
+  succeeded: boolean,
+) {
+  const store = requestContext.getStore();
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!store || !supabaseUrl || !serviceKey) return;
+
+  const row = {
+    user_id: store.userId,
+    request_type: store.requestType,
+    provider: provider.label ?? provider.name,
+    model: provider.model,
+    prompt_tokens: usage?.prompt_tokens ?? 0,
+    completion_tokens: usage?.completion_tokens ?? 0,
+    reasoning_tokens: usage?.completion_tokens_details?.reasoning_tokens ?? 0,
+    total_tokens: usage?.total_tokens ?? 0,
+    succeeded,
+  };
+
+  fetch(`${supabaseUrl}/rest/v1/ai_usage`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      Prefer: "return=minimal",
+    },
+    body: JSON.stringify(row),
+  }).catch((error) => console.error("ai_usage insert failed", error));
+}
+
+/// The gateway has already verified this token, so the sub claim can be
+/// trusted without re-checking the signature here.
+function userIdFromRequest(request: Request): string | null {
+  try {
+    const header = request.headers.get("Authorization") ?? "";
+    const token = header.replace(/^Bearer\s+/i, "");
+    const payload = token.split(".")[1];
+    if (!payload) return null;
+    const json = JSON.parse(
+      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
+    );
+    return typeof json.sub === "string" ? json.sub : null;
+  } catch (_) {
+    return null;
+  }
+}
 
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") {
@@ -275,6 +365,9 @@ Deno.serve(async (request) => {
 
     const body = (await request.json()) as AtomAiRequest;
 
+    return await requestContext.run(
+      { requestType: body.type ?? "unknown", userId: userIdFromRequest(request) },
+      async () => {
     if (body.type === "food_scan") {
       const parsed = await runWithProviders(
         providers,
@@ -331,6 +424,8 @@ Deno.serve(async (request) => {
       result: details.atom_ai_says,
       details,
     });
+      },
+    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Unexpected Atom AI error.";
@@ -347,6 +442,7 @@ function getEnabledProviders(): AiProvider[] {
     if (apiKey) {
       providers.push({
         name: "qwen",
+        label: "qwen-free",
         apiKey,
         model: Deno.env.get("QWEN_MODEL") ?? "qwen3.7-flash",
         baseUrl: normalizeBaseUrl(
@@ -355,6 +451,28 @@ function getEnabledProviders(): AiProvider[] {
         ),
       });
     }
+  }
+
+  // Second Qwen account, on pay-as-you-go, tried only after the free-quota
+  // one above has failed. Keeping both means the granted free tokens get used
+  // up before any billing starts, and the switch to paid happens by itself
+  // when they run out — no key swap at an awkward moment, and no window where
+  // users see errors. Once the free quota is gone for good, the first block
+  // can simply be removed.
+  const paidQwenKey = Deno.env.get("QWEN_PAID_API_KEY");
+  if (paidQwenKey) {
+    providers.push({
+      name: "qwen",
+      label: "qwen-paid",
+      apiKey: paidQwenKey,
+      model: Deno.env.get("QWEN_PAID_MODEL") ??
+        Deno.env.get("QWEN_MODEL") ?? "qwen3.7-flash",
+      baseUrl: normalizeBaseUrl(
+        Deno.env.get("QWEN_PAID_BASE_URL") ??
+          Deno.env.get("QWEN_BASE_URL") ??
+          "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      ),
+    });
   }
 
   if (envFlag("OPENAI_ENABLED", true)) {
@@ -506,8 +624,31 @@ async function generateEmotionSupport(
   provider: AiProvider,
 ): Promise<string> {
   const prompt = buildEmotionSupportPrompt(body);
-  const developerText =
-    "You are Atom AI for IMHealthee. Provide warm, practical emotional wellness support. You are not a therapist and must not diagnose or claim to treat mental health conditions. If the user mentions self-harm, suicide, abuse, immediate danger, or inability to stay safe, tell them to contact emergency services or a trusted person immediately and keep the response direct and supportive. For non-crisis emotions, validate gently and suggest food, hydration, sleep/routine, breathing, movement, journaling, or connection actions. Return plain text, not JSON.";
+  const developerText = [
+    "You are Atom AI for IMHealthee. Provide warm, practical emotional wellness support.",
+    "You are not a therapist and must not diagnose, label, or claim to treat any mental health condition.",
+    // Safety first, and it must win over everything below: someone in crisis
+    // needs a person, not a list of self-care suggestions.
+    "SAFETY OVERRIDE: if the user mentions self-harm, suicide, abuse, immediate danger, or being unable to stay safe, drop all other guidance. Tell them directly to contact emergency services or a trusted person right now, keep it short, warm and specific, and do not give a list of coping tips instead.",
+    "Also soften into that mode when the intensity is 9 or 10 and the reason sounds hopeless: acknowledge how heavy it is, encourage them to tell one real person today, and mention that speaking to a doctor or counsellor is a reasonable step. Do not pile on tasks.",
+    "For everything else, answer in four short parts with no headings and no numbered list: first one or two sentences that name what they are feeling and make it feel reasonable; then two or three concrete things they could actually do about this specific emotion; then a short part on how food, drink, movement and sleep can help with THIS emotion; then one closing line of encouragement.",
+    "The food, movement and sleep part is required and must never be dropped — this is a health app, and how someone eats, moves and sleeps is part of how they feel. But it comes after the emotion-specific advice, never before it, and it must be tied to this emotion rather than generic advice to drink water.",
+    // The whole point of this change: generic comfort helps far less than a
+    // specific next action the person can picture themselves doing.
+    "The suggestions must be concrete enough to picture. Never say only 'reach out to people' or 'stay positive'. At least one suggestion must be small enough to do within the next hour.",
+    "Match both the actions and the food/movement/sleep guidance to the emotion:",
+    "- Lonely or isolated: reconnecting with people. Suggest messaging or calling someone specific from their own life — a parent, sibling, cousin, old friend, a colleague from work, or their children — and going somewhere other people are, such as a walk outside, the market, a mosque or place of worship, a park, or sitting with family instead of alone in a room. Over time, suggest one repeating way to meet people, like a regular walk, a class, a sport, or volunteering. For food, make it social: eating a meal with family or a friend instead of alone at a desk, or cooking something for someone. Walking outdoors doubles as movement and as being among people.",
+    "- Sad or low: one small activity that gets them moving or out of the room, rather than big life advice. Doing one tiny task, stepping outside, sunlight, a shower, or a short walk. For food, warn gently about skipping meals and about sugar swings that deepen a low mood, and suggest regular simple meals with some protein. Sunlight and a short daily walk help mood directly. Protecting sleep timing matters more than sleep length here.",
+    "- Anxious or worried: slowing the body first — slow breathing, grounding by naming things they can see and touch, putting the worry on paper, reducing input such as phone or news, and separating what they can control from what they cannot. For food, mention cutting back tea, coffee and energy drinks, since caffeine copies the feeling of anxiety, and eating something rather than running on an empty stomach. Gentle movement such as walking or stretching burns off the restlessness better than sitting still.",
+    "- Angry or frustrated: stepping away before responding, physical release such as a walk or exercise, and returning to the issue later. Harder physical activity genuinely helps here. Mention water and a proper meal, since hunger and dehydration shorten anyone's temper, and caution against using food or heavy late eating to settle the feeling.",
+    "- Stressed or overwhelmed: breaking it into pieces and picking only the next single step, and being clear about what can wait. For food, mention that skipped meals and constant caffeine make stress worse, and suggest one proper meal away from the screen. A short walk between tasks resets more than pushing through does. Guard the sleep window, because stress eats it first.",
+    "- Grieving: do not try to fix it. Allow the feeling, encourage being around people who knew the person, and discourage rushing to feel normal. On food, keep it very gentle: appetite often disappears, so suggest small, easy meals and staying hydrated rather than eating properly, and let others cook or bring food.",
+    "- Tired or unmotivated: sleep, food, hydration and routine first, before anything about willpower. Ask about sleep timing, meals actually eaten, water, and whether they have moved at all today. A short walk raises energy more reliably than rest does. Mention that heavy or very sugary meals deepen the slump.",
+    "Offer relationships as options, never assumptions — say 'a parent, a sibling, a friend or someone from work' rather than naming who they should have. Some people are estranged, bereaved, or hurt by the very person you might name.",
+    "Suggest things that fit an ordinary life with family, neighbours and community nearby. Do not default to advice that assumes living alone in a Western city.",
+    "Keep the whole reply under about 160 words. Warm and plain, not clinical, and never preachy.",
+    "Return plain text, not JSON.",
+  ].join(" ");
   const rawText = provider.name === "qwen"
     ? await callQwenChat({
         provider,
@@ -875,7 +1016,12 @@ function buildEmotionSupportPrompt(
     }/10`,
     `Reason: ${normalizeText(body.reason) || "No reason was provided."}`,
     "If a reason is provided, make the advice specific to that reason. If no reason is provided, give gentle general guidance for the emotion.",
-    "Include short sections: I hear you, Food and hydration, Routine reset, One thing to do now, A line to hold onto.",
+    // Previously this hardcoded "Food and hydration" and "Routine reset" as
+    // sections for every emotion, so someone reporting loneliness was told to
+    // drink water before anything about people. What helps depends on the
+    // emotion, so the shape is left to the guidance in the developer prompt.
+    "Write it as flowing short paragraphs with no headings, no section titles and no numbered list.",
+    "Choose the suggestions that actually fit this emotion. Only mention food, hydration or sleep when they are genuinely relevant to it.",
     "Keep the response warm, concise, and practical. Avoid sounding clinical or judgmental.",
   ].join("\n");
 }
@@ -914,16 +1060,21 @@ async function handleFoodScan(
     throw new Error("A valid image_url is required for food_scan.");
   }
 
+  const hint = body.food_hint?.trim();
+  const userPrompt = hint
+    ? `The user says this food is: "${hint}". Trust that description over your own identification — set detected_food from it. Still use the image to judge the portion, and estimate nutrition for that food at the visible amount.`
+    : "Identify the food in this image. If there is no visible food, say so in the JSON.";
+
   const rawText = provider.name === "qwen"
     ? await callQwenChat({
         provider,
         developerPrompt: foodScanDeveloperPrompt,
-        userPrompt:
-          "Identify the food in this image. If there is no visible food, say so in the JSON.",
+        userPrompt,
         imageUrl,
-        maxTokens: 180,
+        maxTokens: 320,
+        enableThinking: false,
       })
-    : await callOpenAiFoodScan(provider, imageUrl);
+    : await callOpenAiFoodScan(provider, imageUrl, userPrompt);
 
   return parseFoodScan(rawText);
 }
@@ -951,6 +1102,9 @@ async function callOpenAiResponses({
   });
 
   const data = await aiResponse.json();
+  // Recorded before the ok-check: a failed call can still have burned tokens,
+  // and a provider that fails often is exactly what this table should reveal.
+  recordUsage(provider, data?.usage as TokenUsage | undefined, aiResponse.ok);
   if (!aiResponse.ok) {
     throw new Error(providerErrorMessage(data, "OpenAI request failed."));
   }
@@ -965,10 +1119,11 @@ async function callOpenAiResponses({
 async function callOpenAiFoodScan(
   provider: AiProvider,
   imageUrl: string,
+  userPrompt: string,
 ): Promise<string> {
   return callOpenAiResponses({
     provider,
-    maxOutputTokens: 180,
+    maxOutputTokens: 320,
     input: [
       {
         role: "developer",
@@ -979,8 +1134,7 @@ async function callOpenAiFoodScan(
         content: [
           {
             type: "input_text",
-            text:
-              "Identify the food in this image. If there is no visible food, say so in the JSON.",
+            text: userPrompt,
           },
           {
             type: "input_image",
@@ -999,6 +1153,13 @@ async function callQwenChat({
   imageUrl,
   maxTokens,
   responseFormatJson = true,
+  // Qwen "thinks" before answering and bills every one of those hidden
+  // tokens. On an extraction task it is pure cost: a food scan measured at
+  // 3,338 tokens with thinking on and 374 with it off — nine times cheaper —
+  // and the output was cleaner too, arriving as plain JSON instead of being
+  // wrapped in a markdown fence. Left on by default, because the reviews and
+  // insights are genuine reasoning work where it earns its cost.
+  enableThinking = true,
 }: {
   provider: AiProvider;
   developerPrompt: string;
@@ -1006,6 +1167,7 @@ async function callQwenChat({
   imageUrl?: string | null;
   maxTokens: number;
   responseFormatJson?: boolean;
+  enableThinking?: boolean;
 }): Promise<string> {
   const userContent: Array<Record<string, unknown>> = [
     { type: "text", text: userPrompt },
@@ -1032,6 +1194,7 @@ async function callQwenChat({
         { role: "user", content: userContent },
       ],
       max_tokens: maxTokens,
+      ...(enableThinking ? {} : { enable_thinking: false }),
       ...(responseFormatJson
         ? { response_format: { type: "json_object" } }
         : {}),
@@ -1039,6 +1202,7 @@ async function callQwenChat({
   });
 
   const data = await aiResponse.json();
+  recordUsage(provider, data?.usage as TokenUsage | undefined, aiResponse.ok);
   if (!aiResponse.ok) {
     throw new Error(providerErrorMessage(data, "Qwen request failed."));
   }
@@ -1481,12 +1645,25 @@ function parseFoodScan(raw: string): FoodScanResponse {
   const jsonText = extractJsonObject(normalized);
   const parsed = JSON.parse(jsonText) as Record<string, unknown>;
 
+  const detected = Boolean(parsed.food_detected);
   return {
-    food_detected: Boolean(parsed.food_detected),
+    food_detected: detected,
     detected_food: stringValue(parsed.detected_food),
     estimated_amount: stringValue(parsed.estimated_amount),
     message: stringValue(parsed.message),
+    // Macros are meaningless without a food, so they are dropped rather than
+    // passed through as zeros the client might store as a real reading.
+    calories_kcal: detected ? intOrNull(parsed.calories_kcal) : null,
+    protein_g: detected ? intOrNull(parsed.protein_g) : null,
+    carbs_g: detected ? intOrNull(parsed.carbs_g) : null,
+    fat_g: detected ? intOrNull(parsed.fat_g) : null,
   };
+}
+
+function intOrNull(value: unknown): number | null {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return Math.round(parsed);
 }
 
 function extractJsonObject(raw: string): string {

@@ -1,0 +1,30 @@
+BREAK-EVEN CALCULATOR,,,
+Change the blue INPUT values. Everything else calculates itself.,,,
+,,,
+INPUTS,,,
+Monthly price ($),9.99,,What you charge per month
+Yearly price ($),49.99,,What you charge per year
+Store cut (%),0.15,,"Google/Apple take 15% under $1M/year, 30% above"
+Months a subscriber stays,6,,"The single biggest unknown - measure it, do not guess"
+Conversion rate (%),0.02,,"Of everyone who installs, how many pay"
+Planned ad spend ($),500,,
+Expected CPI ($),3.00,,What one install actually costs you
+,,,
+RESULTS,,,
+Net per month per subscriber,=B5*(1-B7),,After the store takes its cut
+Lifetime value (LTV),=B14*B8,,Total from one subscriber before they leave
+Yearly plan net (paid upfront),=B6*(1-B7),,"Arrives immediately, not spread over months"
+,,,
+Installs your budget buys,"=IF(B11=0,"""",B10/B11)",,
+Subscribers you should get,=B18*B9,,
+Revenue over their lifetime,=B19*B15,,
+Profit or loss,=B20-B10,,Negative means the campaign loses money
+,,,
+Max CPI you can afford,=B15*B9,,Spend more than this per install and you lose money
+Real cost per paying customer,"=IF(B19=0,"""",B10/B19)",,Compare this against LTV above
+,,,
+READING IT,,,
+"If 'Profit or loss' is negative, one of three things must change:",,,
+1. Cheaper installs - lower CPI,,,
+2. More people subscribing - higher conversion,,,
+"3. People staying longer, or paying more - this is the biggest lever",,,

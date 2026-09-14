@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/services/subscription_service.dart';
@@ -52,6 +53,7 @@ class _AppShellViewState extends State<AppShellView> {
   late final UserRepository _userRepository;
   late final SocialProvider _socialProvider;
   final _isMoreMenuOpen = false.obs;
+  Worker? _screenWorker;
 
   @override
   void initState() {
@@ -62,9 +64,40 @@ class _AppShellViewState extends State<AppShellView> {
     _userRepository = Get.find<UserRepository>();
     _socialProvider = Get.find<SocialProvider>();
     controller.syncToRoute(widget.initialRoute);
+    // The main tabs live in an IndexedStack, so switching between them never
+    // changes the route and the navigator observer sees nothing. Without this
+    // every session would look like the user only ever opened Home.
+    //
+    // Deliberately only on change, never for the starting tab: arriving here
+    // is a real route change, so the navigator observer has already reported
+    // it. Logging the initial tab too would count every entry twice.
+    final analytics = Get.find<AnalyticsService>();
+    _screenWorker = ever<int>(controller.pageIndex, (index) {
+      analytics.logScreen(_shellScreenName(index));
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _showStartupDialogs();
     });
+  }
+
+  static String _shellScreenName(int pageIndex) {
+    switch (pageIndex) {
+      case 1:
+        return AppRoutes.social;
+      case 2:
+        return AppRoutes.steps;
+      case 3:
+        return AppRoutes.profile;
+      case 0:
+      default:
+        return AppRoutes.home;
+    }
+  }
+
+  @override
+  void dispose() {
+    _screenWorker?.dispose();
+    super.dispose();
   }
 
   Future<void> _showStartupDialogs() async {
@@ -75,9 +108,14 @@ class _AppShellViewState extends State<AppShellView> {
 
   Future<void> _showNotificationPermissionIfNeeded() async {
     if (!mounted || !Get.isRegistered<NotificationService>()) return;
-    await NotificationPermissionDialog.showIfNeeded(
+    final granted = await NotificationPermissionDialog.showIfNeeded(
       Get.find<NotificationService>(),
     );
+    // null means the primer was not shown at all, so there is no answer to
+    // record — logging one would invent a refusal the user never gave.
+    if (granted != null) {
+      Get.find<AnalyticsService>().notificationPermission(granted);
+    }
   }
 
   Future<void> _showAiConsentIfNeeded() async {
@@ -113,6 +151,7 @@ class _AppShellViewState extends State<AppShellView> {
     final subscriptionController = Get.find<SubscriptionController>();
     subscriptionController.status.value = status;
 
+    Get.find<AnalyticsService>().paywallViewed('startup_offer');
     await Get.dialog<void>(
       const OfferModalView(),
       barrierDismissible: true,
@@ -226,6 +265,34 @@ class _AppShellViewState extends State<AppShellView> {
             builder: (_) => const AddFoodSheet(),
           );
         },
+        onQuickCheckTap: () async {
+          Navigator.of(sheetContext).pop();
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          if (!mounted) {
+            return;
+          }
+          final foodController = Get.find<FoodController>();
+          final photoPath = await foodController.pickQuickCheckPhoto();
+          if (photoPath == null || !mounted) {
+            return;
+          }
+          // Opened as soon as the photo exists, before the upload and scan
+          // start, so the wait happens inside a sheet showing progress rather
+          // than on a frozen screen with nothing to explain the delay. The
+          // sheet locks itself shut while that work runs.
+          await showModalBottomSheet<void>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            backgroundColor: Colors.transparent,
+            isDismissible: false,
+            enableDrag: false,
+            builder: (_) => QuickCheckResultSheet(
+              photoPath: photoPath,
+              controller: foodController,
+            ),
+          );
+        },
         onDrinkTap: () async {
           Navigator.of(sheetContext).pop();
           await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -266,7 +333,10 @@ class _AppShellViewState extends State<AppShellView> {
       barrierDismissible: true,
       barrierLabel: 'More menu',
       barrierColor: Colors.black.withValues(alpha: 0.16),
-      transitionDuration: const Duration(milliseconds: 260),
+      // showGeneralDialog uses this for both directions, so opening and
+      // closing share one duration; the easeOut/easeIn curve pair below is
+      // what keeps them from feeling identical.
+      transitionDuration: const Duration(milliseconds: 420),
       pageBuilder: (dialogContext, animation, secondaryAnimation) {
         return _MoreGlassDrawer(
           onWaterLogTap: () async {
@@ -338,7 +408,7 @@ class _AppShellViewState extends State<AppShellView> {
           opacity: curved,
           child: SlideTransition(
             position: Tween<Offset>(
-              begin: const Offset(0.18, 0),
+              begin: const Offset(0, 0.18),
               end: Offset.zero,
             ).animate(curved),
             child: child,
@@ -364,6 +434,7 @@ class _AppShellViewState extends State<AppShellView> {
 
     final grantedAt = DateTime.now();
     await _session.grantAiConsent();
+    Get.find<AnalyticsService>().aiConsentGranted();
 
     try {
       final updatedUser = await _userRepository.updateAiConsent(
@@ -410,7 +481,7 @@ class _MoreGlassDrawer extends StatelessWidget {
 
     return SafeArea(
       child: Align(
-        alignment: Alignment.centerRight,
+        alignment: Alignment.bottomRight,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(0, 14, 14, 96),
           child: SizedBox(
@@ -493,11 +564,16 @@ class _MoreGlassDrawer extends StatelessWidget {
                               label: 'Meal Plan',
                               onTap: onMealPlanTap,
                             ),
-                            _MoreMenuItem(
-                              icon: Icons.event_repeat_rounded,
-                              label: 'Routine Plan',
-                              onTap: onRoutinePlanTap,
-                            ),
+                            // Routine Plan is hidden from the menu while it is
+                            // being replaced by the Habits module in Phase 2
+                            // (see pending.md). Nothing is deleted — existing
+                            // plans and their logs stay in the database and
+                            // come back the moment this entry is restored.
+                            // _MoreMenuItem(
+                            //   icon: Icons.event_repeat_rounded,
+                            //   label: 'Routine Plan',
+                            //   onTap: onRoutinePlanTap,
+                            // ),
                             _MoreMenuItem(
                               icon: Icons.favorite_border_rounded,
                               label: 'Emotions Hub',

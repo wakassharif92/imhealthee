@@ -14,6 +14,7 @@ import '../../data/models/subscription_status_model.dart';
 import '../../modules/profile/controllers/subscription_controller.dart';
 import '../../modules/profile/views/subscription_view.dart';
 import '../config/app_config.dart';
+import 'analytics_service.dart';
 import 'remote_config_service.dart';
 import 'session_service.dart';
 
@@ -275,6 +276,12 @@ class SubscriptionService extends GetxService {
     return loadStatus();
   }
 
+  /// Looked up lazily and tolerantly — analytics must never be a hard
+  /// dependency of billing.
+  AnalyticsService? get _analytics => Get.isRegistered<AnalyticsService>()
+      ? Get.find<AnalyticsService>()
+      : null;
+
   Future<bool> canUseAi({
     required int cost,
     String featureName = 'AI insights',
@@ -284,11 +291,22 @@ class SubscriptionService extends GetxService {
     if (status.remainingCredits >= cost) {
       return true;
     }
+    // Recorded whether or not the dialog is shown: this is the signal that
+    // tells you which feature people actually run out on, which is what makes
+    // pricing a measurement instead of a guess.
+    _analytics?.outOfCredits(featureName);
     if (showDialog) {
+      // Reached at the moment the user wanted something specific, so the
+      // dialog names that thing and what they would get back, rather than
+      // announcing a generic limit and leaving them to work out why it
+      // matters.
       await _showLimitDialog(
-        title: '$featureName limit reached',
+        title: 'Out of AI credits',
         message:
-            'Your ${status.planName} plan has no AI credits left right now. Upgrade to keep using AI.',
+            'You have used all your AI credits, so $featureName cannot run '
+            'right now.\n\nThey reset on ${_renewalDateLabel(status)}. '
+            'Upgrading gives you ${status.upgradeCreditsLabel} a month, so '
+            'this keeps working.',
       );
     }
     return false;
@@ -339,7 +357,9 @@ class SubscriptionService extends GetxService {
       }
     }
 
-    currentStatus.value = _readLocalStatus();
+    final localStatus = _readLocalStatus();
+    currentStatus.value = localStatus;
+    _analytics?.setUserProperty('plan', localStatus.planName);
   }
 
   Future<void> _ensureStoreInitialized() async {
@@ -424,6 +444,11 @@ class SubscriptionService extends GetxService {
           final status = await _syncPurchaseToServer(purchase);
           if (purchase.pendingCompletePurchase) {
             await _inAppPurchase.completePurchase(purchase);
+          }
+          // Only on a genuinely new purchase — a restore is the same person
+          // reinstalling and would otherwise inflate conversion.
+          if (purchase.status == PurchaseStatus.purchased) {
+            _analytics?.subscriptionStarted(status.planName);
           }
           _completePurchase(purchase.productID, status);
           continue;
@@ -859,6 +884,18 @@ class SubscriptionService extends GetxService {
         '${hex.substring(20, 32)}';
   }
 
+  /// When this plan's credit allowance next resets, so the dialog can give a
+  /// real date instead of a vague "later".
+  String _renewalDateLabel(SubscriptionStatusModel status) {
+    final now = DateTime.now();
+    final next = DateTime(now.year, now.month + 1, 1);
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return '${next.day} ${months[next.month - 1]}';
+  }
+
   Future<void> _showLimitDialog({
     required String title,
     required String message,
@@ -879,6 +916,7 @@ class SubscriptionService extends GetxService {
                 Get.put<SubscriptionController>(SubscriptionController());
               }
               Get.find<SubscriptionController>().loadState();
+              _analytics?.paywallViewed('out_of_credits');
               Get.to(() => const PlanDetailsView());
             },
             child: const Text('Buy membership'),

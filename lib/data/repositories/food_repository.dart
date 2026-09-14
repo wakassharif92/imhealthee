@@ -21,7 +21,19 @@ class FoodRepository {
     String? imageUrl,
     String visibility = AppConstants.visibilityPrivate,
     DateTime? createdAt,
+    // Set when the entry arrives from a Quick Check scan, which already got
+    // macros from the AI. Storing them here (with nutritionSource set) is what
+    // stops "Calculate nutrition" from paying for the same answer twice —
+    // FoodEntryModel.hasAiNutrition then reports true.
+    int? caloriesKcal,
+    int? proteinGrams,
+    int? carbsGrams,
+    int? fatGrams,
   }) {
+    final hasNutrition = caloriesKcal != null &&
+        proteinGrams != null &&
+        carbsGrams != null &&
+        fatGrams != null;
     return _provider.addFoodEntry(
       FoodEntryModel(
         id: 'food-${DateTime.now().millisecondsSinceEpoch}',
@@ -32,6 +44,12 @@ class FoodRepository {
         imageUrl: imageUrl,
         createdAt: createdAt ?? DateTime.now(),
         visibility: visibility,
+        estimatedCaloriesKcal: caloriesKcal,
+        estimatedProteinGrams: proteinGrams,
+        estimatedCarbsGrams: carbsGrams,
+        estimatedFatGrams: fatGrams,
+        nutritionSource: hasNutrition ? NutritionSource.atomAi : null,
+        nutritionCalculatedAt: hasNutrition ? DateTime.now() : null,
       ),
     );
   }

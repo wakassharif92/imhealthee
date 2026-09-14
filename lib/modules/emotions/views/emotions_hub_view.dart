@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -193,7 +194,7 @@ class _EmotionCheckInCard extends StatelessWidget {
                   child: FilledButton.icon(
                     onPressed: controller.isSubmitting.value
                         ? null
-                        : controller.askAtomAi,
+                        : () => _askAtomAiWithDialog(context, controller),
                     icon: const Icon(Icons.auto_awesome_rounded),
                     label: Text(
                       controller.isSubmitting.value
@@ -235,13 +236,24 @@ class _EmotionCheckInCard extends StatelessWidget {
   }
 }
 
-class _EmotionHistoryCard extends StatelessWidget {
+class _EmotionHistoryCard extends StatefulWidget {
   const _EmotionHistoryCard({required this.item});
 
   final EmotionCheckInModel item;
 
   @override
+  State<_EmotionHistoryCard> createState() => _EmotionHistoryCardState();
+}
+
+class _EmotionHistoryCardState extends State<_EmotionHistoryCard> {
+  // Collapsed by default: the AI reply runs to a full paragraph, and a list of
+  // them turned the history into a wall of text you had to scroll past to find
+  // the entry you wanted.
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
     final colors = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
@@ -267,12 +279,23 @@ class _EmotionHistoryCard extends StatelessWidget {
                       ),
                 ),
               ),
-              Text(
-                _dateLabel(item.createdAt),
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w700,
-                    ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    _dateLabel(item.createdAt),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  Text(
+                    _timeLabel(item.createdAt),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -280,11 +303,61 @@ class _EmotionHistoryCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(item.reason),
           ],
-          const SizedBox(height: 8),
-          Text(
-            item.aiAdvice,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          if (item.aiAdvice.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 16,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _expanded ? 'Atom AI' : 'Read what Atom AI said',
+                        style:
+                            Theme.of(context).textTheme.labelMedium?.copyWith(
+                                  color: colors.primary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                      ),
+                    ),
+                    AnimatedRotation(
+                      turns: _expanded ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 20,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: _expanded
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        item.aiAdvice,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              height: 1.4,
+                            ),
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
         ],
       ),
     );
@@ -339,4 +412,137 @@ String _dateLabel(DateTime date) {
     'Dec',
   ];
   return '${date.day} ${months[date.month - 1]}';
+}
+
+String _timeLabel(DateTime date) {
+  final hour = date.hour % 12 == 0 ? 12 : date.hour % 12;
+  final minute = date.minute.toString().padLeft(2, '0');
+  return '$hour:$minute ${date.hour < 12 ? 'AM' : 'PM'}';
+}
+
+/// Runs the AI request behind a blocking dialog that narrates the wait.
+///
+/// The dialog owns the request rather than racing it: an earlier version
+/// started the call first and let an Obx close the dialog when it settled,
+/// which stranded the user on "Getting started…" forever whenever the request
+/// failed fast — the close signal fired before the dialog existed, and the
+/// dialog is deliberately not dismissible.
+Future<void> _askAtomAiWithDialog(
+  BuildContext context,
+  EmotionsController controller,
+) {
+  return Get.dialog<void>(
+    _AskAtomAiDialog(controller: controller),
+    barrierDismissible: false,
+  );
+}
+
+class _AskAtomAiDialog extends StatefulWidget {
+  const _AskAtomAiDialog({required this.controller});
+
+  final EmotionsController controller;
+
+  @override
+  State<_AskAtomAiDialog> createState() => _AskAtomAiDialogState();
+}
+
+class _AskAtomAiDialogState extends State<_AskAtomAiDialog> {
+  Timer? _escapeTimer;
+  bool _canGiveUp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Started only once the dialog is on screen, so it can always close itself
+    // no matter how quickly the request finishes.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _run());
+    // A blocking dialog with no exit is a trap if anything hangs past the
+    // request's own timeout, so an escape appears after a while.
+    _escapeTimer = Timer(const Duration(seconds: 30), () {
+      if (mounted) setState(() => _canGiveUp = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _escapeTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _run() async {
+    await widget.controller.askAtomAi();
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 6),
+            Container(
+              width: 52,
+              height: 52,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: colors.primary.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.auto_awesome_rounded,
+                color: colors.primary,
+                size: 26,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Atom AI',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            Obx(
+              () => Text(
+                widget.controller.aiStage.value.isEmpty
+                    ? 'Getting started…'
+                    : widget.controller.aiStage.value,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 3),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Please keep this open.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+            ),
+            if (_canGiveUp) ...[
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Taking too long — close'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../core/services/developer_gallery_service.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/utils/uuid_utils.dart';
 import '../../../data/models/health_hub_models.dart';
@@ -17,6 +18,7 @@ class HealthHubController extends GetxController {
   final _session = Get.find<SessionService>();
   final _developerGallery = Get.find<DeveloperGalleryService>();
   final _notifications = Get.find<NotificationService>();
+  AnalyticsService get _analytics => Get.find<AnalyticsService>();
   final _imagePicker = ImagePicker();
   Worker? _profileWorker;
 
@@ -316,6 +318,7 @@ class HealthHubController extends GetxController {
         note: note.trim(),
       );
       asNeededLogs.insert(0, log);
+      _analytics.medicineAdded('as_needed');
       Get.back<void>();
     } catch (error) {
       Get.snackbar('Health Hub', '$error');
@@ -750,6 +753,7 @@ class HealthHubController extends GetxController {
           imageUrls: imageUrls,
         );
         medicines.insert(0, saved);
+        _analytics.medicineAdded('scheduled');
       }
       clearMedicineDraft();
       Get.back<void>();
@@ -996,6 +1000,7 @@ class HealthHubController extends GetxController {
           loggedAt: useManualVitalTime.value ? manualVitalLoggedAt.value : null,
         );
         vitals.insert(0, saved);
+        _analytics.vitalLogged();
       }
       clearVitalDraft();
       Get.back<void>();

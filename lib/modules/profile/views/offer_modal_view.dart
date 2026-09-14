@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import '../../../core/services/analytics_service.dart';
 
 import '../../../core/services/remote_config_service.dart';
 import '../../../core/widgets/limited_time_offer_banner.dart';
@@ -34,7 +35,7 @@ class OfferModalView extends GetView<SubscriptionController> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Unlock IMHealthee Family',
+                      'One app for the whole family',
                       style: textTheme.headlineMedium?.copyWith(
                         color: colors.onSurface,
                         fontWeight: FontWeight.w700,
@@ -50,12 +51,19 @@ class OfferModalView extends GetView<SubscriptionController> {
               ),
               const SizedBox(height: 12),
               Text(
-                'Upgrade for more AI credits and up to 4 family profiles.',
+                'Meals, medicines, vitals, doctor visits and reports — all in '
+                'one place, for up to 4 people on a single subscription.',
                 style: textTheme.bodyLarge?.copyWith(
                   color: colors.onSurface.withValues(alpha: 0.82),
                   height: 1.45,
                 ),
               ),
+              const SizedBox(height: 18),
+              // Before the prices, not after. The only thing previously
+              // describing what you get was the credits table below the plan
+              // cards, and "600 AI credits" is our own internal unit — it
+              // means nothing to someone deciding whether to pay.
+              const _IncludedList(),
               const SizedBox(height: 20),
               if (offerActive) const LimitedTimeOfferBanner(),
               Row(
@@ -131,7 +139,8 @@ class OfferModalView extends GetView<SubscriptionController> {
                     const LimitsTable(),
                     const SizedBox(height: 12),
                     Text(
-                      'AI credits renew every month on every plan, including Annual.',
+                      'Every plan covers up to 4 family profiles. AI credits '
+                      'renew every month, including on Annual.',
                       style: textTheme.bodySmall?.copyWith(
                         color: colors.onSurface.withValues(alpha: 0.68),
                         height: 1.4,
@@ -148,6 +157,8 @@ class OfferModalView extends GetView<SubscriptionController> {
                       ? null
                       : () {
                           Navigator.of(context).maybePop();
+                          Get.find<AnalyticsService>()
+                              .paywallViewed('offer_modal');
                           Get.to(() => const PlanDetailsView());
                         },
                   style: FilledButton.styleFrom(
@@ -343,6 +354,55 @@ class OfferModalView extends GetView<SubscriptionController> {
           size: 18,
         ),
       ),
+    );
+  }
+}
+
+/// What the subscription actually covers, in the user's terms. Deliberately
+/// concrete: naming medicines, vitals and doctor visits is what separates this
+/// from the calorie counters it will be compared against.
+class _IncludedList extends StatelessWidget {
+  const _IncludedList();
+
+  static const _items = [
+    (Icons.restaurant_rounded, 'Meals, calories and AI nutrition insights'),
+    (Icons.medication_outlined, 'Medicines, doses and reminders'),
+    (Icons.monitor_heart_outlined, 'Vitals, doctor visits and health records'),
+    (Icons.calendar_month_outlined, 'Meal plans with a weekly AI review'),
+    (Icons.favorite_border_rounded, 'Steps, water and mood tracking'),
+    (Icons.picture_as_pdf_outlined, 'A health report you can share with a doctor'),
+    (Icons.people_alt_outlined, 'Up to 4 profiles — one subscription for the family'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (icon, label) in _items)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, size: 19, color: colors.primary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurface.withValues(alpha: 0.88),
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

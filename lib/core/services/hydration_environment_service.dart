@@ -76,6 +76,10 @@ class HydrationEnvironmentService extends GetxService {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.low,
+          // Without a limit this waits indefinitely for a fix. A cold GPS
+          // start on a fresh install can take minutes, and a water-target
+          // refinement is never worth that — give up and try again later.
+          timeLimit: Duration(seconds: 15),
         ),
       );
       final adjustment = estimateClimateWaterAdjustment(

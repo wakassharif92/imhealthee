@@ -378,7 +378,7 @@ class _FoodDaySectionState extends State<_FoodDaySection> {
   }
 }
 
-class _DailyNutritionStatsCard extends StatelessWidget {
+class _DailyNutritionStatsCard extends StatefulWidget {
   const _DailyNutritionStatsCard({
     required this.entries,
     required this.targets,
@@ -390,7 +390,21 @@ class _DailyNutritionStatsCard extends StatelessWidget {
   final AccountProfileModel? profile;
 
   @override
+  State<_DailyNutritionStatsCard> createState() =>
+      _DailyNutritionStatsCardState();
+}
+
+class _DailyNutritionStatsCardState extends State<_DailyNutritionStatsCard> {
+  // Collapsed by default: the day's log is what people come here for, and a
+  // full macro grid above it pushed everything down before they had logged
+  // anything worth measuring.
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
+    final entries = widget.entries;
+    final targets = widget.targets;
+    final profile = widget.profile;
     final colors = Theme.of(context).colorScheme;
     final actuals = NutritionTotalsEstimator.fromEntries(entries);
     final needsMeals = actuals.mealCount < 3;
@@ -407,34 +421,67 @@ class _DailyNutritionStatsCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.monitor_heart_outlined, color: colors.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Required vs actual nutrition',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: colors.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                    const SizedBox(height: 4),
-                    _NutritionTargetChip(profile: profile),
-                  ],
-                ),
-              ),
-              Text(
-                '${actuals.mealCount} meals · ${actuals.drinkCount} drinks',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    child: Icon(
+                      Icons.monitor_heart_outlined,
                       color: colors.primary,
-                      fontWeight: FontWeight.w700,
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "Today's Nutrition",
+                          style:
+                              Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _expanded
+                              ? '${actuals.mealCount} meals · ${actuals.drinkCount} drinks today'
+                              : 'See what you needed today and what you actually had',
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                    height: 1.3,
+                                  ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 220),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
+          if (_expanded) ...[
+          const SizedBox(height: 14),
           if (hasPendingNutrition) ...[
             const SizedBox(height: 12),
             _CalculateDayNutritionButton(entries: entries),
@@ -532,14 +579,21 @@ class _DailyNutritionStatsCard extends StatelessWidget {
                   ),
             ),
           ],
+          const SizedBox(height: 16),
+          _NutritionTargetButton(profile: profile),
+          ],
         ],
       ),
     );
   }
 }
 
-class _NutritionTargetChip extends StatelessWidget {
-  const _NutritionTargetChip({required this.profile});
+/// Opens the nutrition-target sheet from the bottom of the day card. A full
+/// width button rather than the old inline pill: the targets drive every
+/// number above it, so changing them deserves to be findable rather than
+/// tucked beside the title.
+class _NutritionTargetButton extends StatelessWidget {
+  const _NutritionTargetButton({required this.profile});
 
   final AccountProfileModel? profile;
 
@@ -549,40 +603,49 @@ class _NutritionTargetChip extends StatelessWidget {
     final goal = profile?.nutritionGoal ?? NutritionGoal.healthyDiet;
     final activity = profile?.activityLevel ?? ActivityLevel.moderate;
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(999),
-      onTap: profile == null
-          ? null
-          : () => _showNutritionTargetSheet(
-                context: context,
-                profile: profile!,
-              ),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: colors.inverseSurface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: colors.outline, width: 1.2),
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton(
+        onPressed: profile == null
+            ? null
+            : () => _showNutritionTargetSheet(
+                  context: context,
+                  profile: profile!,
+                ),
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            Flexible(
-              child: Text(
-                '${goal.label} · ${activity.label}',
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colors.onInverseSurface,
-                      fontWeight: FontWeight.w800,
-                    ),
+            Icon(Icons.tune_rounded, size: 20, color: colors.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Nutrition targets',
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                  Text(
+                    '${goal.label} · ${activity.label}',
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(width: 8),
             Icon(
-              Icons.keyboard_arrow_down_rounded,
-              size: 16,
-              color: colors.onInverseSurface,
+              Icons.chevron_right_rounded,
+              color: colors.onSurfaceVariant,
             ),
           ],
         ),

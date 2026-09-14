@@ -1,0 +1,30 @@
+"MARKETING TERMS — what each one means, how it is worked out, and what to do with it"
+Examples use the November / United States row from campaign_tracker_EXAMPLE.csv:
+"$300 spent, 130 installs, 92 signups, 51 activated, 6 subscribers, $9.99 monthly / $49.99 yearly"
+
+Term,Full name,What it means,How it is worked out,Example,Why it matters / what to do
+CPI,Cost Per Install,What you pay for one person to install the app. Not a price you choose - it is the result of an auction against every other advertiser bidding for that person's attention.,Ad spend / Installs,$300 / 130 = $2.31,"Different in every country because the competition is different. Compare it against Max CPI below - if CPI is higher, you lose money on every install."
+CAC,Customer Acquisition Cost,"What one PAYING customer actually cost you. Much higher than CPI, because most installs never pay.",Ad spend / Paying customers,$300 / 6 = $50,This is the number to compare against LTV. If CAC is above LTV you are buying customers at a loss.
+LTV,Lifetime Value,Total money one paying customer gives you before they stop paying.,Net revenue per month x months they stay,$8.49 x 6 = $50.94,The ceiling on what you can afford to spend. Everything in advertising is a comparison against this number.
+Max CPI,Maximum viable CPI,The most you can pay per install and still break even. Accounts for the fact that most installs never pay.,LTV x Conversion rate,$50.94 x 4.6% = $2.34,"Set your Google Ads target below this. Above it, more spending means more loss, not more profit."
+Conversion rate,,"Of everyone who installs, how many become paying customers.",Paying customers / Installs,6 / 130 = 4.6%,1-5% is normal for freemium. Doubling this doubles what you can afford to pay per install.
+Signup rate,,"Of everyone who installs, how many create an account.",Signups / Installs,92 / 130 = 71%,Low here means the login screen or the ad promised the wrong thing.
+Activation rate,,"Of everyone who installs, how many actually USE the app - log a meal, add a medicine.",Activated users / Installs,51 / 130 = 39%,The most under-rated number. Someone who installs but never logs anything will never pay. Usually the biggest leak.
+ROI,Return On Investment,"How much of your spend came back, in that period only.",Net revenue / Ad spend,$152.95 / $300 = 0.51,"Do not panic at a low number - subscribers keep paying next month too. Judge campaigns on CAC vs LTV, not one month's ROI."
+ARPU,Average Revenue Per User,"Average money per user, counting free users as well.",Total net revenue / Total users,$152.95 / 130 = $1.18,Useful for comparing markets. A country with cheap installs and low ARPU can still be worse than an expensive one.
+Churn,,How many paying customers cancel each month.,Cancellations / Total subscribers,1 of 6 cancels = 17% monthly churn,Retention is 1 / churn. 17% monthly churn means an average stay of about 6 months. Lower churn raises LTV directly.
+Retention (D1/D7/D30),,"Of the people who joined on a given day, how many came back after 1, 7 or 30 days.",Users active on day N / Users who joined,40 of 130 return on day 7 = 31% D7,The earliest honest signal of whether the app is worth advertising at all. Weak D7 means ads will only burn money faster.
+Store cut,,The share Google or Apple take from every payment.,Price x 15% (or 30% above $1M/year),"$9.99 x 15% = $1.50 taken, $8.49 left","Always calculate LTV on what is left, never the sticker price."
+Payback period,,How many months until one customer has repaid what it cost to acquire them.,CAC / Net revenue per month,$50 / $8.49 = 5.9 months,"Shorter is better because cash comes back sooner. A yearly plan pays back instantly, which is why it matters so much for ads."
+
+THE ONE COMPARISON THAT DECIDES EVERYTHING
+CAC (what a paying customer cost) vs LTV (what they are worth)
+"Example: CAC $50 against LTV $50.94 - roughly break-even, and improving each month."
+Everything else on this sheet exists to explain WHY that comparison came out the way it did.
+
+WHERE TO FIND EACH NUMBER
+"Ad spend, Installs",Google Ads
+Signups,Firebase - login_completed event
+Activated,"Firebase - food_logged event, or the Supabase funnel query"
+Subscribers,"Firebase - subscription_started, or the subscription_memberships table"
+"Retention, churn","Supabase funnel queries 2, 3 and 4"

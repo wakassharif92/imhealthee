@@ -11,6 +11,7 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../../core/services/session_service.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/providers/social_provider.dart';
@@ -53,7 +54,7 @@ class AuthController extends GetxController {
       _isCompletingOAuth.value = true;
       try {
         final localUser = await _syncSupabaseUser(authUser);
-        await _finishSignIn(localUser);
+        await _finishSignIn(localUser, method: 'oauth_callback');
       } catch (error) {
         Get.snackbar('Sign in', '$error');
       } finally {
@@ -136,7 +137,7 @@ class AuthController extends GetxController {
 
       await _supabase.auth.getSessionFromUrl(Uri.parse(callbackUrl));
       final localUser = await _syncSupabaseUser(_supabase.auth.currentUser);
-      await _finishSignIn(localUser);
+      await _finishSignIn(localUser, method: provider.name);
     } on PlatformException catch (error) {
       if (error.code == 'CANCELED' ||
           error.code == 'cancelled' ||
@@ -204,7 +205,7 @@ class AuthController extends GetxController {
         response.user ?? _supabase.auth.currentUser,
         fallbackName: appleName.isEmpty ? null : appleName,
       );
-      await _finishSignIn(localUser);
+      await _finishSignIn(localUser, method: 'apple_native');
     } on SignInWithAppleAuthorizationException catch (error) {
       _isCompletingOAuth.value = false;
       if (error.code == AuthorizationErrorCode.canceled) {
@@ -320,12 +321,21 @@ class AuthController extends GetxController {
     );
   }
 
-  Future<void> _finishSignIn(UserModel user) async {
+  Future<void> _finishSignIn(UserModel user, {String method = 'unknown'}) async {
     await session.startSession(
       userId: user.id,
       accountName: user.name,
       hasAiConsent: user.hasAiConsent,
     );
+    final analytics = Get.find<AnalyticsService>();
+    // An opaque account id, never a name or email — it exists so a funnel can
+    // follow one person across sessions and devices.
+    await analytics.setUserId(user.id);
+    await analytics.setUserProperty(
+      'profile_count',
+      '${user.profiles.length}',
+    );
+    await analytics.loginCompleted(method);
     await _upsertSocialUser(user);
     Get.offAllNamed(AppRoutes.selectProfile);
   }

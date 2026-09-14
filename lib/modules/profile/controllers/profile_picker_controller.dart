@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import '../../../core/services/analytics_service.dart';
 
 import '../../../core/services/developer_gallery_service.dart';
 import '../../../core/services/session_service.dart';
@@ -284,6 +285,8 @@ class ProfilePickerController extends GetxController {
         // Directory sync should not block profile creation.
       }
 
+      Get.find<AnalyticsService>()
+          .profileCreated(updatedUser.profiles.length);
       final newProfile = updatedUser.profiles.last;
       addNameController.clear();
       relationshipController.text = 'Child';

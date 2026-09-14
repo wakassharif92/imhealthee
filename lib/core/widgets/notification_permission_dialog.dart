@@ -17,14 +17,18 @@ class NotificationPermissionDialog extends StatelessWidget {
   const NotificationPermissionDialog({super.key});
 
   /// Shows the primer if it is still useful: never twice, and never when
-  /// notifications are already allowed. Returns true if permission ends up
-  /// granted.
-  static Future<bool> showIfNeeded(NotificationService notifications) async {
+  /// notifications are already allowed.
+  ///
+  /// Returns true/false for the outcome when the user was actually asked, and
+  /// **null when nothing was shown** — the caller reports this to analytics,
+  /// and treating "already asked on a previous launch" as a denial would log a
+  /// false refusal on every single app start.
+  static Future<bool?> showIfNeeded(NotificationService notifications) async {
     if (await notifications.areNotificationsEnabled()) {
       await notifications.markPermissionAsked();
-      return true;
+      return null;
     }
-    if (notifications.hasAskedPermission) return false;
+    if (notifications.hasAskedPermission) return null;
 
     await notifications.markPermissionAsked();
 

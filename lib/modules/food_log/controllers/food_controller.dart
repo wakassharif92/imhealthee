@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
@@ -6,6 +8,8 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/services/developer_gallery_service.dart';
 import '../../../core/services/hydration_environment_service.dart';
 import '../../../core/services/session_service.dart';
+import '../../../core/services/analytics_service.dart';
+import '../../../core/services/app_review_service.dart';
 import '../../../core/services/subscription_service.dart';
 import '../../../data/repositories/ai_repository.dart';
 import '../../../data/models/account_profile_model.dart';
@@ -287,6 +291,7 @@ class FoodController extends GetxController {
         foodList.insert(0, savedEntry);
         foodList.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       }
+      _analytics.foodLogged('meal_plan');
       return true;
     } catch (error) {
       Get.snackbar('Food log', '$error');
@@ -337,7 +342,20 @@ class FoodController extends GetxController {
         foodList.insert(0, savedEntry);
       }
       foodList.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      await _updateTodayWaterTargetFromWeatherIfNeeded(savedEntry);
+      if (editingId == null) {
+        // Only new entries — an edit is not a fresh log and would double
+        // count the same meal in the funnel.
+        _analytics.foodLogged(
+          selectedImageUrl.value == null ? 'text' : 'photo',
+        );
+        unawaited(_review.recordMeaningfulAction());
+      }
+      // Deliberately not awaited. This asks the OS for a location fix, and on
+      // a fresh install that means a permission prompt plus a cold GPS fix,
+      // which can take minutes — the meal was already saved, so making the
+      // user watch the sheet hang for a water-target refinement is the wrong
+      // trade. The target updates on its own once the fix arrives.
+      unawaited(_updateTodayWaterTargetFromWeatherIfNeeded(savedEntry));
       textController.clear();
       setUseManualTime(false);
       clearManualLoggedTime();
@@ -350,6 +368,12 @@ class FoodController extends GetxController {
             ? 'Meal saved successfully.'
             : 'Meal updated successfully.',
       );
+      if (editingId == null) {
+        // After the sheet has closed and the save is confirmed — a point of
+        // completion, not mid-task. Does nothing unless the user has used the
+        // app enough to have a view worth giving.
+        unawaited(_review.requestReviewIfEarned());
+      }
     } catch (error) {
       Get.snackbar('Food log', '$error');
     } finally {
@@ -406,6 +430,9 @@ class FoodController extends GetxController {
         foodList.insert(0, savedEntry);
       }
       foodList.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      if (editingId == null) {
+        _analytics.drinkLogged();
+      }
       setUseManualTime(false);
       clearManualLoggedTime();
       editingEntryId.value = null;
@@ -559,6 +586,181 @@ class FoodController extends GetxController {
       return 0;
     }
     return double.parse(match.group(0)!).round();
+  }
+
+  AnalyticsService get _analytics => Get.find<AnalyticsService>();
+  AppReviewService get _review => Get.find<AppReviewService>();
+
+  final isQuickChecking = false.obs;
+
+  /// What the Quick Check sheet is doing right now. Shown to the user while
+  /// they wait, because a photo scan takes several seconds and a bare spinner
+  /// gives no sense of whether anything is happening.
+  final quickCheckStage = ''.obs;
+
+  /// Takes the photo and runs the permission and credit checks, before any
+  /// sheet is shown. Returns the local file path, or null if the user backed
+  /// out or cannot scan.
+  Future<String?> pickQuickCheckPhoto() async {
+    if (isQuickChecking.value) return null;
+    if (!_session.hasGrantedAiConsent.value) {
+      Get.snackbar('AI', 'Please allow AI data sharing first to scan food.');
+      return null;
+    }
+    final canScan = await _subscriptionService.canUseAi(
+      cost: AiCreditCost.standard,
+      featureName: 'Quick Check',
+    );
+    if (!canScan) return null;
+
+    final pickedFile = await _imagePicker.pickImage(
+      source: ImageSource.camera,
+      imageQuality: 88,
+      maxWidth: 1800,
+    );
+    if (pickedFile != null) _analytics.quickCheckStarted();
+    return pickedFile?.path;
+  }
+
+  /// Uploads the photo and scans it, reporting each step through
+  /// [quickCheckStage]. Called from inside the sheet so the sheet can appear
+  /// immediately and show progress, rather than the app sitting on a blank
+  /// screen until the AI replies.
+  Future<FoodScanResult?> scanQuickCheckPhoto(String localPath) async {
+    isQuickChecking.value = true;
+    String? uploadedImageUrl;
+    try {
+      quickCheckStage.value = 'Uploading your photo…';
+      final profileId = _session.activeProfileId.value ?? '';
+      uploadedImageUrl = await _foodRepository.uploadFoodImage(
+        userId: _session.userId.value,
+        profileId: profileId,
+        localPath: localPath,
+      );
+
+      quickCheckStage.value = 'Looking at what is on the plate…';
+      final result =
+          await _aiRepository.scanFoodFromImage(imageUrl: uploadedImageUrl);
+
+      if (!result.foodDetected || result.detectedFood.isEmpty) {
+        await _foodRepository.deleteFoodImage(uploadedImageUrl);
+        return null;
+      }
+
+      quickCheckStage.value = 'Estimating calories and macros…';
+      await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
+      _analytics.quickCheckResultShown();
+      quickCheckImageUrl.value = uploadedImageUrl;
+      quickCheckImageLocalPath.value = localPath;
+      return result;
+    } catch (error) {
+      if (uploadedImageUrl != null) {
+        await _foodRepository.deleteFoodImage(uploadedImageUrl);
+      }
+      Get.snackbar('Quick Check', '$error');
+      return null;
+    } finally {
+      isQuickChecking.value = false;
+      quickCheckStage.value = '';
+    }
+  }
+
+  /// Re-reads the same photo after the user corrected the food name. The image
+  /// still supplies the portion; [hint] overrides what the AI thought it saw.
+  Future<FoodScanResult?> recalculateQuickCheck(String hint) async {
+    final imageUrl = quickCheckImageUrl.value;
+    if (imageUrl == null || isQuickChecking.value) return null;
+    final canScan = await _subscriptionService.canUseAi(
+      cost: AiCreditCost.standard,
+      featureName: 'Quick Check',
+    );
+    if (!canScan) return null;
+
+    isQuickChecking.value = true;
+    quickCheckStage.value = 'Re-estimating for what you entered…';
+    try {
+      final result = await _aiRepository.scanFoodFromImage(
+        imageUrl: imageUrl,
+        foodHint: hint,
+      );
+      if (!result.hasNutrition) {
+        Get.snackbar('Quick Check', 'Could not estimate that food.');
+        return null;
+      }
+      await _subscriptionService.consumeAi(cost: AiCreditCost.standard);
+      _analytics.quickCheckRecalculated();
+      return result;
+    } catch (error) {
+      Get.snackbar('Quick Check', '$error');
+      return null;
+    } finally {
+      isQuickChecking.value = false;
+      quickCheckStage.value = '';
+    }
+  }
+
+  /// The photo backing the Quick Check result currently on screen. Kept so the
+  /// entry can reuse it if the user logs the scan, and so it can be deleted if
+  /// they don't.
+  final quickCheckImageUrl = RxnString();
+  final quickCheckImageLocalPath = RxnString();
+
+  /// Discards the scan's photo when the user leaves without logging it —
+  /// otherwise every casual look would leave an image in storage forever.
+  Future<void> discardQuickCheck() async {
+    _analytics.quickCheckAbandoned();
+    final url = quickCheckImageUrl.value;
+    quickCheckImageUrl.value = null;
+    quickCheckImageLocalPath.value = null;
+    if (url == null) return;
+    try {
+      await _foodRepository.deleteFoodImage(url);
+    } catch (_) {
+      // A leftover image is not worth interrupting the user for.
+    }
+  }
+
+  /// Saves a Quick Check result as a real food entry, carrying the macros the
+  /// scan already produced. Because they are stored with a nutrition source,
+  /// "Calculate nutrition" will skip this entry instead of paying for the same
+  /// answer again — and editing it clears them, so a changed meal is re-read.
+  Future<bool> addQuickCheckToLog({
+    required String text,
+    required FoodScanResult result,
+  }) async {
+    final userId = _session.userId.value;
+    final profileId = _session.activeProfileId.value;
+    if (userId.isEmpty || profileId == null || profileId.isEmpty) {
+      Get.snackbar('Food', 'Select a profile first.');
+      return false;
+    }
+    isQuickChecking.value = true;
+    try {
+      final saved = await _foodRepository.addFood(
+        userId: userId,
+        profileId: profileId,
+        text: text.trim(),
+        imageUrl: quickCheckImageUrl.value,
+        caloriesKcal: result.caloriesKcal,
+        proteinGrams: result.proteinGrams,
+        carbsGrams: result.carbsGrams,
+        fatGrams: result.fatGrams,
+      );
+      foodList.insert(0, saved);
+      foodList.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      _analytics.quickCheckAddedToLog();
+      _analytics.foodLogged('quick_check');
+      // Ownership of the photo passes to the entry — clear it without
+      // deleting, or the saved log would lose its image.
+      quickCheckImageUrl.value = null;
+      quickCheckImageLocalPath.value = null;
+      return true;
+    } catch (error) {
+      Get.snackbar('Food', '$error');
+      return false;
+    } finally {
+      isQuickChecking.value = false;
+    }
   }
 
   Future<void> onTapCamera() async {

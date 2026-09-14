@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,6 +8,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// with realistic mock data instead of real account data.
 class DeveloperGalleryService extends GetxService {
   DeveloperGalleryService(this._prefs) {
+    // Never on in a release build. The toggle is hidden there, so a device
+    // that had it switched on in an earlier build would otherwise open into
+    // the mock gallery on every launch with no way back to the real app.
+    // The stored value is cleared too, so it cannot resurface later.
+    if (kReleaseMode) {
+      enabled.value = false;
+      if (_prefs.getBool(_enabledKey) == true) {
+        _prefs.setBool(_enabledKey, false);
+      }
+      return;
+    }
     enabled.value = _prefs.getBool(_enabledKey) ?? false;
   }
 

@@ -807,18 +807,31 @@ class _SharingSettingsSheetBodyState
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    // A plain SingleChildScrollView inside an isScrollControlled sheet leaves
+    // the sheet's drag-to-dismiss gesture and the list's scroll gesture
+    // competing for the same drag: scrolling would snap the sheet shut or
+    // leave it jittering, and it became hard to close deliberately.
+    // DraggableScrollableSheet owns both gestures and hands the scroll view
+    // its controller, so a drag scrolls the content until it reaches the top
+    // and only then starts moving the sheet.
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
-            child: Column(
+      child: DraggableScrollableSheet(
+        initialChildSize: 0.72,
+        minChildSize: 0.45,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (context, scrollController) => Container(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              controller: scrollController,
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -892,6 +905,7 @@ class _SharingSettingsSheetBodyState
                   ),
                 ),
               ],
+              ),
             ),
           ),
         ),

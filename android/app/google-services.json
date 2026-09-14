@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "256460104878",
+    "project_id": "imhealthee-4e5c9",
+    "storage_bucket": "imhealthee-4e5c9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:256460104878:android:fb955389bc6679a05c393f",
+        "android_client_info": {
+          "package_name": "com.imhealthee.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBa3oo2wML34ISntoqg2sCLUoGtzFuDKH4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

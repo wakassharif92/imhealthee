@@ -1,0 +1,28 @@
+COUNTRY COMPARISON — which markets can actually pay for themselves,,,,,,,,,
+Replace the 'Typical CPI' column with real numbers from Google Ads as soon as you have them.,,,,,,,,,
+"The values below are rough industry ballparks, NOT measurements of your app.",,,,,,,,,
+
+Country,Monthly price ($),Store cut,Conversion rate,Months retained,Net per month,LTV,Max CPI you can pay,Typical CPI (estimate),Verdict
+USA,9.99,0.15,0.02,6,=B6*(1-C6),=F6*E6,=G6*D6,3.0,"=IF(I6="""","""",IF(I6<=H6,""Can work"",""Loses money""))"
+UK,9.99,0.15,0.02,6,=B7*(1-C7),=F7*E7,=G7*D7,2.5,"=IF(I7="""","""",IF(I7<=H7,""Can work"",""Loses money""))"
+Canada,9.99,0.15,0.02,6,=B8*(1-C8),=F8*E8,=G8*D8,2.5,"=IF(I8="""","""",IF(I8<=H8,""Can work"",""Loses money""))"
+Australia,9.99,0.15,0.02,6,=B9*(1-C9),=F9*E9,=G9*D9,2.5,"=IF(I9="""","""",IF(I9<=H9,""Can work"",""Loses money""))"
+UAE,7.99,0.15,0.02,6,=B10*(1-C10),=F10*E10,=G10*D10,1.5,"=IF(I10="""","""",IF(I10<=H10,""Can work"",""Loses money""))"
+Saudi Arabia,6.99,0.15,0.02,6,=B11*(1-C11),=F11*E11,=G11*D11,1.2,"=IF(I11="""","""",IF(I11<=H11,""Can work"",""Loses money""))"
+Malaysia,4.99,0.15,0.02,6,=B12*(1-C12),=F12*E12,=G12*D12,0.6,"=IF(I12="""","""",IF(I12<=H12,""Can work"",""Loses money""))"
+Egypt,2.99,0.15,0.02,6,=B13*(1-C13),=F13*E13,=G13*D13,0.3,"=IF(I13="""","""",IF(I13<=H13,""Can work"",""Loses money""))"
+India,2.49,0.15,0.02,6,=B14*(1-C14),=F14*E14,=G14*D14,0.3,"=IF(I14="""","""",IF(I14<=H14,""Can work"",""Loses money""))"
+Indonesia,2.49,0.15,0.02,6,=B15*(1-C15),=F15*E15,=G15*D15,0.35,"=IF(I15="""","""",IF(I15<=H15,""Can work"",""Loses money""))"
+Philippines,2.99,0.15,0.02,6,=B16*(1-C16),=F16*E16,=G16*D16,0.4,"=IF(I16="""","""",IF(I16<=H16,""Can work"",""Loses money""))"
+Pakistan,1.07,0.15,0.02,6,=B17*(1-C17),=F17*E17,=G17*D17,0.25,"=IF(I17="""","""",IF(I17<=H17,""Can work"",""Loses money""))"
+
+HOW TO READ THIS,,,,,,,,,
+"Max CPI = LTV x conversion rate. It is what one install is worth on average,",,,,,,,,,
+counting the fact that most installs never pay anything.,,,,,,,,,
+"If Typical CPI is higher than Max CPI, that market loses money at these settings.",,,,,,,,,
+
+"Pakistan looks cheap to advertise in, but PKR 299 is only about $1.07,",,,,,,,,,
+so the revenue per subscriber is low too. Cheap installs do not help on their own.,,,,,,,,,
+
+Change 'Conversion rate' and 'Months retained' to see how much they matter.,,,,,,,,,
+"Retention is usually the strongest lever, and it is decided by the app, not the ad.",,,,,,,,,

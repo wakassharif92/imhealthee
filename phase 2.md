@@ -1,5 +1,13 @@
 # Phase 2
 
+## Habits module (replaces Routine Plan)
+
+Full design, rationale and open questions are in `pending.md` under
+"Habits module — replaces Routine Plan". Noted here because it overlaps with
+the Book Reading module below: both would own a daily page target, and only
+one should.
+
+
 ## Book Reading
 
 Status: hidden from production More menu for now.
